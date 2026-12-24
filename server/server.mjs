@@ -2,12 +2,13 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {extname} from 'node:path'
 import {run} from './workflow.mjs'
+import {isConfigured} from './deepseek.mjs'
 
 // 读取 .env（若存在），用于配置模型参数
 if (process.getBuiltinModule('fs').existsSync('.env')) process.loadEnvFile()
 
-// 三个模型参数齐备才算接入了真实模型
-const live = !!(process.env.MODEL_KEY && process.env.MODEL_NAME && process.env.MODEL_URL)
+// 配置了 API Key 才算接入了真实模型
+const live = isConfigured()
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

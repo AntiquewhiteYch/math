@@ -1,19 +1,19 @@
 # 变式练习 · 本地原型
 
-安装 Node.js 24，在解压目录打开 PowerShell，执行以下命令。
+安装 Node.js 24 和 pnpm，在解压目录打开 PowerShell，执行以下命令。
 
 ```powershell
-npm ci
-npm test
-npm run build
-npm start
+pnpm install
+pnpm test
+pnpm build
+pnpm start
 ```
 
-浏览器访问 http://127.0.0.1:3000 。开发时可另开终端运行 npm run dev。默认本地规则演示，仅支持内置和倍题句式。调整数字时保留标点。
+浏览器访问 http://127.0.0.1:3000 。开发时可另开终端运行 pnpm dev。默认本地规则演示，仅支持内置和倍题句式。调整数字时保留标点。
 
 ## 连接真实模型
 
-复制 .env.example 为 .env。在 MODEL_URL 填写完整的 Chat Completions 兼容接口地址，MODEL_NAME 填模型名，MODEL_KEY 填密钥。VISION_MODEL 可指定同一服务中的视觉模型，留空时复用 MODEL_NAME。重新启动 Node。密钥只存本机，勿提交。图片采用 image_url 数据 URI，结构化结果按 message.content 的 JSON 文本解析。其他协议需修改 server/workflow.mjs 中的 provider。只上传脱敏题目，输入会发送到所配置的服务。
+已封装 DeepSeek 调用（server/deepseek.mjs）：默认地址 https://api.deepseek.com/chat/completions、模型 deepseek-flash（支持文字、图片和思考模式）；deepseek-v4-pro 不支持图片。复制 .env.example 为 .env，在 MODEL_KEY 填 DeepSeek API Key（也可用 DEEPSEEK_API_KEY），重新启动 Node。可选：MODEL_THINKING=enabled 开启思考模式（默认 disabled，更慢更贵）；MODEL_TIMEOUT_MS 改单次超时（默认 60000）；MODEL_URL 指向其他 Chat Completions 兼容服务。请求启用 JSON 输出模式并附带 JSON Schema，结构化结果按 message.content 的 JSON 文本解析。密钥只存本机，勿提交。图片采用 image_url 数据 URI。只上传脱敏题目，输入会发送到所配置的服务。
 
 ## 实现边界
 
@@ -23,9 +23,9 @@ npm start
 
 ## V0.2 本地联调（无需模型账号）
 
-执行 npm ci 和 npm run build 后，选一种模式启动。切换前按 Ctrl+C 停止旧服务。
+执行 pnpm install 和 pnpm build 后，选一种模式启动。切换前按 Ctrl+C 停止旧服务。
 
-- npm run mock 同时启动前后端和本机模拟模型。访问 http://127.0.0.1:3000，上传图片或输入文本。预期依次显示四步进度，终端按序打印四个节点，固定返回 2x+1=5，答案为 2。任何题目或调整都返回同一个样例，专用于检查接口。该模式覆盖模型地址，不调用外部服务。
-- npm start 未配置密钥时体验和倍题交互，配置后走真实服务。
+- pnpm mock 同时启动前后端和本机模拟模型。访问 http://127.0.0.1:3000，上传图片或输入文本。预期依次显示四步进度，终端按序打印四个节点，固定返回 2x+1=5，答案为 2。任何题目或调整都返回同一个样例，专用于检查接口。该模式覆盖模型地址，不调用外部服务。
+- pnpm start 未配置密钥时体验和倍题交互，配置后走真实服务。
 
 手机窄屏下可选择拍照或相册，桌面支持截图粘贴。浏览器先缩放并重新编码图片。图片仅在提交时发送。模拟手机视口可在 Chrome 开发者工具中启用，服务默认仅本机访问。开发依据仅为工作流 V1.1 和四节点 V0.1。

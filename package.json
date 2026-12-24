@@ -4,11 +4,12 @@
     "type": "module",
     "scripts": {
         "start": "node server/server.mjs",
-        "build": "vite build",
         "dev": "vite",
+        "build": "vite build",
         "test": "node --test server/",
         "mock": "node server/local.mjs"
     },
+    "packageManager": "pnpm@9.15.9",
     "dependencies": {
         "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
