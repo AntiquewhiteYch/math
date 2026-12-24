@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "QuestionValidation",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mathematical_correctness": {
+          "$ref": "#/$defs/checkItem"
+        },
+        "core_knowledge_consistency": {
+          "$ref": "#/$defs/checkItem"
+        },
+        "question_completeness": {
+          "$ref": "#/$defs/checkItem"
+        },
+        "variation_effectiveness": {
+          "$ref": "#/$defs/checkItem"
+        },
+        "difficulty_alignment": {
+          "$ref": "#/$defs/checkItem"
+        }
+      },
+      "required": [
+        "mathematical_correctness",
+        "core_knowledge_consistency",
+        "question_completeness",
+        "variation_effectiveness",
+        "difficulty_alignment"
+      ]
+    },
+    "overall_result": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "warning"
+      ]
+    },
+    "display_decision": {
+      "type": "string",
+      "enum": [
+        "display",
+        "display_with_warning",
+        "do_not_display"
+      ]
+    },
+    "failure_type": {
+      "type": "string",
+      "enum": [
+        "none",
+        "mathematical_error",
+        "core_knowledge_deviation",
+        "incomplete_or_ambiguous",
+        "variation_insufficient",
+        "difficulty_mismatch",
+        "multiple_issues"
+      ]
+    },
+    "summary": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "checks",
+    "overall_result",
+    "display_decision",
+    "failure_type",
+    "summary"
+  ],
+  "$defs": {
+    "checkItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail",
+            "warning"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "critical",
+            "major",
+            "minor",
+            "none"
+          ]
+        },
+        "issue": {
+          "type": "string"
+        },
+        "suggestion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "severity",
+        "issue",
+        "suggestion"
+      ]
+    }
+  }
+}

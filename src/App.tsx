@@ -1,0 +1,220 @@
+import React, {useEffect, useState} from 'react'
+import {MathText} from './MathText'
+import {demo, sample} from './demo'
+import {submit} from './api'
+import type {TaskState} from './types'
+
+/** 初始任务状态 */
+const init: TaskState = {text: sample, requests: [], result: null}
+
+function App() {
+  const [stage, setStage] = useState('')
+  const [reading, setReading] = useState(false)
+  const resultBox = React.useRef<HTMLElement>(null)
+
+  // 支持直接粘贴截图
+  useEffect(() => {
+    function paste(e: ClipboardEvent) {
+      const f = e.clipboardData?.files[0]
+      if (f?.type.startsWith('image/')) {
+        e.preventDefault()
+        upload(f)
+      }
+    }
+    document.addEventListener('paste', paste)
+    return () => document.removeEventListener('paste', paste)
+  })
+
+  const [mock, setMock] = useState(false)
+  const [live, setLive] = useState(false)
+  const [task, setTask] = useState(init)
+  const [image, setImage] = useState('')
+  const [msg, setMsg] = useState('')
+  const [feedback, setFeedback] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  // 启动时探测服务端模式，并恢复本地保存的任务
+  useEffect(() => {
+    async function start() {
+      let l = false, fixture = false
+      if (location.protocol != 'file:') {
+        try {
+          const config = await (await fetch('/api/variant-tasks')).json()
+          l = config.live
+          fixture = !!config.mock
+          setMock(fixture)
+        } catch {/* 服务端未就绪时保持本地演示模式 */}
+      }
+      setLive(l)
+      try {
+        setTask(JSON.parse(localStorage.getItem('math-' + (fixture ? 'mock' : l)) || 'null') || init)
+      } catch {/* 本地保存损坏时回到初始状态 */}
+    }
+    start()
+  }, [])
+
+  function save(v: TaskState) {
+    setTask(v)
+    try {
+      localStorage.setItem('math-' + (mock ? 'mock' : live), JSON.stringify(v))
+    } catch {
+      setMsg('浏览器无法保存任务。')
+    }
+  }
+
+  function reset(text = '') {
+    setImage('')
+    setMsg('')
+    setFeedback('')
+    save({...init, text})
+  }
+
+  // 压缩并预览上传/粘贴的图片
+  async function upload(f?: File) {
+    if (!f || busy || reading) return
+    if (f.size > 24 * 1024 * 1024) return setMsg('请选择 24 MB 以内的图片。')
+    setReading(true)
+    setMsg('')
+    const url = URL.createObjectURL(f)
+    try {
+      const img = new Image()
+      img.src = url
+      await img.decode()
+      const c = document.createElement('canvas')
+      const scale = Math.min(1, 2400 / Math.max(img.width, img.height))
+      c.width = Math.max(1, Math.round(img.width * scale))
+      c.height = Math.max(1, Math.round(img.height * scale))
+      const ctx = c.getContext('2d')!
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, c.width, c.height)
+      ctx.drawImage(img, 0, 0, c.width, c.height)
+      let src = c.toDataURL('image/jpeg', .92)
+      if (src.length > 5800000) src = c.toDataURL('image/jpeg', .72)
+      if (src.length > 5800000 || src.length < 100) throw Error()
+      reset()
+      setImage(src)
+    } catch {
+      setMsg('无法读取图片，请尝试上传 JPG、PNG 或截图。')
+    } finally {
+      URL.revokeObjectURL(url)
+      setReading(false)
+    }
+  }
+
+  // 生成变式题；r 为调整要求（换场景/提高难度/自定义）
+  async function go(r = '') {
+    if (reading || busy) return
+    setBusy(true)
+    setStage('正在提交')
+    setMsg('')
+    ;(document.activeElement as HTMLElement)?.blur()
+    const data = {...task, requests: r ? [...task.requests, r] : task.requests}
+    try {
+      const result = live ? await submit({text: task.text, image, requests: data.requests}, setStage) : demo(data)
+      if (result.error) throw Error(result.error)
+      save({...data, text: result.analysis.question_text || task.text, result})
+      setFeedback('')
+      if (result.analysis.recognition_status === 'complete') setImage('')
+      requestAnimationFrame(() => {
+        if (matchMedia('(max-width:740px)').matches) resultBox.current?.scrollIntoView({behavior: 'smooth', block: 'start'})
+      })
+    } catch (e) {
+      setMsg((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const {analysis: a, strategy: s, question: q, notice} = task.result || {}
+
+  return (
+    <>
+      <header>
+        <strong><i>∑</i> 变式练习</strong>
+        <small>{mock ? '模拟联调 · 固定响应' : live ? '模型模式' : '本地演示 · 未调用 AI'}</small>
+      </header>
+      <main>
+        <h1>从一道错题，练到举一反三。</h1>
+        <p>{mock ? '此模式仅验证接口。任意输入均返回固定方程示例，不执行真实识别或出题。' : live ? '输入一道数学题，生成同考点练习。上传前请遮挡学生姓名。' : '修改示例数字，体验变式出题。也可以粘贴截图预览。'}</p>
+        <section>
+          <article>
+            <div>
+              <b>01　原题</b>
+              <button disabled={busy} onClick={() => reset()}>＋ 新题</button>
+            </div>
+            {image && (
+              <>
+                <img alt="题目预览" src={image}/>
+                <div>
+                  <small>{live ? '请确认题目清晰完整' : '演示仅预览，识别需连接模型'}</small>
+                  <button disabled={busy} onClick={() => setImage('')}>移除</button>
+                </div>
+              </>
+            )}
+            <textarea aria-label="原题" disabled={busy} placeholder="输入题目，或直接粘贴截图" value={task.text} onChange={e => {
+              setMsg('')
+              save({...init, text: e.target.value})
+            }}/>
+            <div className="tools">
+              <label className="camera">拍照<input hidden type="file" accept="image/*" capture="environment" onChange={e => {
+                upload(e.target.files?.[0])
+                e.target.value = ''
+              }}/></label>
+              <label><span className="pc">↑ 上传图片</span><span className="camera">选相册</span><input hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={e => {
+                upload(e.target.files?.[0])
+                e.target.value = ''
+              }}/></label>
+              <button disabled={busy} onClick={() => reset(sample)}>载入示例</button>
+            </div>
+            <button className="primary" disabled={busy || reading || !!(image && !live) || (!image && !task.text.trim())} onClick={() => go()}>
+              {reading ? '正在处理图片…' : busy ? stage + '…' : image && !live ? '演示模式仅支持图片预览' : '生成一道变式题　→'}
+            </button>
+            {busy && <progress aria-label={stage}/>}
+            {msg && <p role="alert">{msg}</p>}
+            {a && <p>{a.grade}　{a.core_knowledge.join(' · ')}</p>}
+            {s && <aside>{s.reason}</aside>}
+            {task.requests.length > 0 && <p>调整记录　{task.requests.join(' / ')}</p>}
+          </article>
+          <article ref={resultBox}>
+            <div>
+              <b>02　变式题</b>
+              <small>{s?.target_difficulty}</small>
+            </div>
+            {notice && <p role="alert">{notice}</p>}
+            {q ? (
+              <>
+                <h3><MathText s={q.question_text}/></h3>
+                <details key={q.question_text}>
+                  <summary>查看答案与解析</summary>
+                  <h3><MathText s={q.answer}/></h3>
+                  <MathText s={q.explanation}/>
+                </details>
+                <div className="choices">
+                  {['换个场景', '提高难度', '恢复基础'].map(r => (
+                    <button disabled={busy} key={r} onClick={() => go(r)}>{r}</button>
+                  ))}
+                </div>
+                <form onSubmit={e => {
+                  e.preventDefault()
+                  if (feedback.trim()) go(feedback.trim())
+                }}>
+                  <input disabled={busy} value={feedback} placeholder="输入调整要求" onChange={e => setFeedback(e.target.value)}/>
+                  <button disabled={busy}>调整 →</button>
+                </form>
+              </>
+            ) : (
+              <center>
+                <em>×<sup>2</sup>　△　÷</em>
+                {busy ? '正在生成并校验…' : '生成后，在这里查看新题和解析'}
+              </center>
+            )}
+          </article>
+        </section>
+        {busy && <div role="status">{stage}…</div>}
+        <footer>文字和结果保存在此浏览器中，原图不保存。请在使用前复核题目与答案。</footer>
+      </main>
+    </>
+  )
+}
+
+export {App}

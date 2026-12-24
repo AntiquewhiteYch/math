@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "QuestionAnalysis",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "recognition_status": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "partial",
+        "unreadable"
+      ],
+      "description": "题目识别状态"
+    },
+    "question_text": {
+      "type": "string",
+      "description": "识别出的完整题目文本；无法识别时为空字符串或已识别部分"
+    },
+    "subject": {
+      "type": "string",
+      "description": "学科名称；不确定时为空字符串"
+    },
+    "grade": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "学段或年级；不确定时为 null"
+    },
+    "question_type": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "题型；不确定时为 null"
+    },
+    "core_knowledge": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "核心考点，按重要性排序，第一项为最核心考点"
+    },
+    "auxiliary_knowledge": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "辅助考点"
+    },
+    "solution_approach": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "原题主要解题思路"
+    },
+    "difficulty": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "基础",
+        "中等",
+        "提高",
+        null
+      ],
+      "description": "原题难度"
+    },
+    "original_explanation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "原题简要解析"
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "无法确认或识别不完整的信息"
+    }
+  },
+  "required": [
+    "recognition_status",
+    "question_text",
+    "subject",
+    "grade",
+    "question_type",
+    "core_knowledge",
+    "auxiliary_knowledge",
+    "solution_approach",
+    "difficulty",
+    "original_explanation",
+    "uncertainties"
+  ]
+}

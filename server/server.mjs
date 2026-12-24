@@ -1,0 +1,64 @@
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {extname} from 'node:path'
+import {run} from './workflow.mjs'
+
+// 读取 .env（若存在），用于配置模型参数
+if (process.getBuiltinModule('fs').existsSync('.env')) process.loadEnvFile()
+
+// 三个模型参数齐备才算接入了真实模型
+const live = !!(process.env.MODEL_KEY && process.env.MODEL_NAME && process.env.MODEL_URL)
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.woff2': 'font/woff2'
+}
+
+createServer(async (req, res) => {
+  let stream = false
+  const send = obj => {
+    if (stream) return res.end(JSON.stringify(obj) + '\n')
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify(obj))
+  }
+  try {
+    if (req.url === '/api/variant-tasks') {
+      if (req.method === 'GET') return send({live, mock: process.env.LOCAL_FIXTURE === '1'})
+      if (!live || req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json')) return send({error: '请先配置模型'})
+      let raw = ''
+      req.setEncoding('utf8')
+      for await (const part of req) {
+        raw += part
+        if (raw.length > 6500000) throw Error('图片过大')
+      }
+      const {text, image, requests} = JSON.parse(raw)
+      if (image && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) throw Error('请换用 JPG、PNG 或 WebP')
+      if (
+        typeof text !== 'string' ||
+        text.length > 20000 ||
+        (!text.trim() && !image) ||
+        !Array.isArray(requests) ||
+        requests.length > 50 ||
+        requests.some(v => typeof v !== 'string' || v.length > 2000)
+      ) return send({error: '请检查题目或调整要求长度'})
+      stream = req.headers.accept === 'application/x-ndjson'
+      if (stream) res.writeHead(200, {'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+      return send(await run({text, image, requests}, undefined, stage => {
+        if (stream) res.write(JSON.stringify({stage}) + '\n')
+      }))
+    }
+    // 其余路径只放行构建产物
+    const path = req.url === '/' ? '/index.html' : req.url
+    if (!/^\/(index.html|assets\/[\w.-]+)$/.test(path)) {
+      res.writeHead(404)
+      return res.end()
+    }
+    const file = await readFile('dist' + path)
+    res.setHeader('Content-Type', MIME[extname(path)] || 'application/octet-stream')
+    res.end(file)
+  } catch (e) {
+    send({error: e.message.includes('节点') ? e.message : '请求失败，请检查输入和图片大小。'})
+  }
+}).listen(3000, '127.0.0.1', () => console.log('http://127.0.0.1:3000'))

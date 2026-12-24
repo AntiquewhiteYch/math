@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VariantQuestion",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "question_text": {
+      "type": "string",
+      "minLength": 1,
+      "description": "完整变式题题干"
+    },
+    "answer": {
+      "type": "string",
+      "minLength": 1,
+      "description": "标准答案"
+    },
+    "explanation": {
+      "type": "string",
+      "minLength": 1,
+      "description": "解题过程和解析"
+    },
+    "applied_strategies": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      "description": "实际采用的变式策略"
+    },
+    "generation_notes": {
+      "type": "string",
+      "description": "简要说明题目变化点"
+    }
+  },
+  "required": [
+    "question_text",
+    "answer",
+    "explanation",
+    "applied_strategies",
+    "generation_notes"
+  ]
+}

@@ -1,0 +1,70 @@
+/* ---------- 全局与页面布局 ---------- */
+* {box-sizing: border-box}
+body {margin: 0; background: #f5f6f1; color: #1c3633; font: 16px/1.75 system-ui, sans-serif}
+header, article > div, form {display: flex; justify-content: space-between; align-items: center}
+header {background: white; padding: 17px 6%; border-bottom: 1px solid #e1e5dc}
+main {width: min(1050px, 92%); margin: 6vh auto}
+h1 {font-size: clamp(24px, 4vw, 38px); margin: 0}
+p, footer, center {color: #607773; font-size: 14px}
+section {display: grid; grid-template-columns: 44% 1fr; gap: 20px; margin: 30px 0}
+article {min-width: 0; overflow-wrap: anywhere; background: white; padding: 26px; border: 1px solid #dce4df; border-radius: 19px; box-shadow: 0 6px 25px #20312805}
+
+/* ---------- 徽标、按钮、输入 ---------- */
+i, small:not(:empty), button, label {border-radius: 9px; padding: 7px 12px; font-style: normal}
+i, .primary {background: #136d5c; color: white}
+small {background: #fff2d9; color: #835a23}
+button, label, summary {cursor: pointer; color: #126855; font: bold 14px/1.7 system-ui; border: none; background: #eef6f2}
+button:hover, label:hover {filter: brightness(.92)}
+button:disabled {opacity: .55}
+textarea, form {width: 100%; border: 1px solid #d4dfda; border-radius: 10px; padding: 14px; margin: 20px 0 10px}
+textarea, input {font: inherit; color: inherit}
+textarea {min-height: 162px; resize: vertical}
+input {border: none; min-width: 0; flex: 1}
+.primary {width: 100%; padding: 13px; margin-top: 24px; font-size: 16px}
+
+/* ---------- 内容区 ---------- */
+img {width: 100%}
+center {padding: 85px 0}
+em {display: block; font: italic 44px Georgia; color: #87afa3; margin-bottom: 20px}
+aside, details, summary {background: #f1f6f4}
+aside, details {padding: 16px; border-radius: 10px; white-space: pre-wrap; overflow: auto}
+.choices {justify-content: start; gap: 6px; flex-wrap: wrap; margin-top: 22px}
+form {padding: 8px}
+h3 {white-space: pre-wrap; font-weight: 500; overflow: auto}
+[role=alert] {color: #983813; background: #fff0dc; padding: 12px}
+
+/* ---------- 平板窄屏 ---------- */
+@media(max-width: 740px) {
+  section {grid-template-columns: 100%}
+  article {padding: 18px}
+  main {margin: 24px auto}
+  center {padding: 24px 0}
+}
+
+/* ---------- 图片、进度、状态提示 ---------- */
+.camera {display: none}
+article {scroll-margin-top: 18px}
+img {max-height: 320px; object-fit: contain; background: #f6f8f6; margin: 14px 0}
+progress {width: 100%; accent-color: #136d5c}
+div[role=status] {position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #193e37; color: white; padding: 10px 20px; border-radius: 25px; white-space: nowrap}
+summary {padding: 6px}
+button:focus-visible, summary:focus-visible {outline: 2px solid #187461}
+
+/* ---------- 手机窄屏 ---------- */
+@media(max-width: 740px) {
+  .pc {display: none}
+  .camera {display: inline-block}
+  button, label, summary {min-height: 44px; padding: 10px}
+  header {padding: 12px 4%}
+  header small {font-size: 12px}
+  main {margin-top: 20px}
+  .tools, .choices {gap: 4px; flex-wrap: wrap}
+  .choices button {flex: auto; padding: 8px 6px}
+  textarea {min-height: 124px}
+  h3 {font-size: 17px}
+  article > div {flex-wrap: wrap}
+  form {gap: 4px}
+  .primary {margin-top: 16px}
+  section {margin-top: 18px}
+  footer {padding-bottom: env(safe-area-inset-bottom)}
+}
