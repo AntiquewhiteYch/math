@@ -13,11 +13,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 命令都在项目根目录执行（Node 24+、pnpm 9）。服务端按相对路径读取 `.env`、`dist/`、`server/prompts`，必须从根目录启动。
 
-- `pnpm test`：`node --test server/`，7 个测试，不访问网络
+- `pnpm test`：`node --test server/`，8 个测试，不访问网络
 - 单文件：`node --test server/workflow.test.mjs`；按名称：`node --test --test-name-pattern "连续失败" server/`
 - `pnpm build`：Vite 构建前端到 `dist/`（服务端直接托管它）
 - `pnpm start`：启动 `server/server.mjs`，http://127.0.0.1:3000；`.env` 里有 `MODEL_KEY` 走真实模型，否则前端退回本地演示
 - `pnpm mock`：同时起模拟模型（:3219，固定返回 `2x+1=5`）和服务端，验证接口链路，不调外部服务
+- `pnpm pm2:start` / `pm2:restart` / `pm2:stop` / `pm2:delete` / `pm2:status` / `pm2:logs`：PM2 进程守护（`ecosystem.config.cjs`，fork 单实例、`cwd` 项目根、异常退出 2s 后自动拉起、300M 内存重启、`PORT` 可覆盖；PM2 的 stdout 日志在 `~/.pm2/logs`，业务过程日志仍是 `logs/runs.jsonl`）。3000 被占用时先停掉 `pnpm start` 的进程
+- `pnpm logs [runId前缀]`：读 `logs/runs.jsonl`，默认打印最近 1 次运行的每轮摘要（策略/理由、生成题干/答案/解析、校验未通过项、重试、下一步动作），`-n 数量` 看最近多次；`--list` 只看索引列表；`--detail` 追加节点级过程明细，`--verbose` 再含完整入参/输出与 `stage`；`--json` 输出格式化原始事件（脚本 `scripts/logs.mjs`）
 - `pnpm dev`：Vite 开发服务器，`/api` 代理到 :3000（需服务端在运行，否则前端退回本地演示）
 - 无 lint / 类型检查脚本；`pnpm exec tsc --noEmit` 只检查 `src/`
 
@@ -52,6 +54,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
    - `pass`：五项全 `pass`+`none`，且 `overall_result=pass`、`display_decision=display`、`failure_type=none`。
    - `warn`：`variation_effectiveness` 或 `difficulty_alignment` 未 pass，且 `failure_type` ∈ {`none`, `variation_insufficient`, `difficulty_mismatch`, `multiple_issues`}；其余 `block`。
 5. **教师要求**：前端把每次调整（快捷按钮「换个场景/提高难度/恢复基础」或自定义输入）追加进 `task.requests`，**每次调整重跑全部四节点**；不做设计文档里的反馈路由、节点级续跑、持久纠错库，冲突以最新为准靠模型理解。`reset()`（新题/载入示例）清空 `requests` 与 `result`。
+6. **onEvent**：`run(input, call, progress, onEvent)` 第 4 个可选参数，默认为空函数；在所有关键位置 emit 结构化事件（见「过程日志」），测试也用它验证流程。
 
 ### 模型调用 `server/deepseek.mjs`
 
@@ -61,7 +64,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### 服务端 `server/server.mjs`
 
-- 只监听 `127.0.0.1:3000`。`GET /api/variant-tasks` 返回 `{live, mock}`（`mock` = `LOCAL_FIXTURE==='1'`，由 `server/local.mjs` 设置）。非 live 的 POST 返回 `{error:'请先配置模型'}`。
+- 只监听 `127.0.0.1:${PORT:-3000}`（`PORT` 环境变量可改，用于避开已占用的端口）。`GET /api/variant-tasks` 返回 `{live, mock}`（`mock` = `LOCAL_FIXTURE==='1'`，由 `server/local.mjs` 设置）。非 live 的 POST 返回 `{error:'请先配置模型'}`。
+- 过程日志：每次 POST 生成一个 `runId`，把全过程事件追加到 `logs/runs.jsonl`（JSONL，一行一个事件 `{ts, runId, seq, type, ...}`，`logs/` 已 gitignore，仅在服务端，不返回前端）。事件类型：`run:start`（输入 text/requests、图片只记 chars/mime）、`stage`（推给前端的进度文案）、`round:start`（round 从 1 起、redo）、`node:start` / `node:end`（node、round、attempt 1-2、输入、输出、耗时 ms、`ok`、`schemaErrors` 或 `error`，原始返回不是合法 JSON 时额外带 `raw`；调用抛错和 Schema 不通过都会各记一条 `node:end`）、`decision`（round、status、完整校验输出）、`retry`（nextRound、redo、errors 数）、`stop`（识别不完整）、`fallback`（3 轮兜底）、`run:end`（总耗时 + 最终结果）、`run:error`（异常）、`request:error`（HTTP 层原始异常 + stack，前端看不到的细节在这里）。按 `runId` 过滤即可还原一次完整请求（含每一轮、每次重试）。
 - POST 校验：Content-Type 为 JSON；请求体 ≤ 6,500,000 字符（超了 `throw '图片过大'`）；`text` ≤ 20000 且 text/image 至少有一个；`image` 必须匹配 `data:image/(png|jpeg|webp);base64,...`；`requests` ≤ 50 条且每条 ≤ 2000 字符。
 - 其余路径只放行 `/`、`/index.html`、`/assets/*`，从 `dist/` 读取。
 - 注意：catch 里**只有 message 含“节点”的错误会原样返回**，其他异常（包括上面校验 throw 的中文提示）都变成「请求失败，请检查输入和图片大小。」；错误响应 HTTP 仍是 200，前端靠 `result.error` 识别。

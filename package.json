@@ -7,7 +7,14 @@
         "dev": "vite",
         "build": "vite build",
         "test": "node --test server/",
-        "mock": "node server/local.mjs"
+        "mock": "node server/local.mjs",
+        "logs": "node scripts/logs.mjs",
+        "pm2:start": "pm2 start ecosystem.config.cjs",
+        "pm2:restart": "pm2 restart ecosystem.config.cjs",
+        "pm2:stop": "pm2 stop ecosystem.config.cjs",
+        "pm2:delete": "pm2 delete ecosystem.config.cjs",
+        "pm2:status": "pm2 status",
+        "pm2:logs": "pm2 logs math-variant --lines 50"
     },
     "packageManager": "pnpm@9.15.9",
     "dependencies": {
@@ -19,5 +26,8 @@
         "react-dom": "^19.3.1",
         "typescript": "^5.9.3",
         "vite": "^7.3.8"
+    },
+    "devDependencies": {
+        "pm2": "^7.1.4"
     }
 }

@@ -26,3 +26,39 @@ for (const fails of [0, 1, 3]) {
 test('无法识别时暂停', async () => {
   assert.ok((await run({}, async () => ({...analysis, recognition_status: 'unreadable'}))).notice)
 })
+
+test('过程事件：记录节点重试、每轮决策与回退', async () => {
+  const events = []
+  let generated = 0
+  const output = await run({text: '2x=4', requests: ['提高难度']}, async n => {
+    if (n == 'generate') return ++generated == 1 ? {question_text: ''} : generate // 第一次 Schema 不通过，触发同节点重试
+    if (n != 'validate') return {analyze: analysis, strategy, generate}[n]
+    const checks = {}
+    for (const k of ['mathematical_correctness', 'core_knowledge_consistency', 'question_completeness', 'variation_effectiveness', 'difficulty_alignment']) {
+      checks[k] = {status: 'pass', severity: 'none', issue: '', suggestion: ''}
+    }
+    // 第 1 轮变式有效性不通过 → warn 且 redo；第 2 轮全通过
+    const first = !events.some(e => e.type == 'decision')
+    if (first) Object.assign(checks.variation_effectiveness, {status: 'fail', severity: 'minor'})
+    return {
+      checks,
+      overall_result: first ? 'warning' : 'pass',
+      display_decision: first ? 'display_with_warning' : 'display',
+      failure_type: first ? 'variation_insufficient' : 'none',
+      summary: ''
+    }
+  }, () => {}, e => events.push(e))
+
+  assert.equal(events[0].type, 'run:start')
+  assert.deepEqual(events[0].input, {text: '2x=4', requests: ['提高难度'], image: null})
+  assert.equal(events.at(-1).type, 'run:end')
+  assert.equal(output.question.question_text, '2x+1=5')
+  const ends = events.filter(e => e.type == 'node:end')
+  assert.equal(ends.filter(e => !e.ok).length, 1)
+  assert.ok(ends.find(e => !e.ok).schemaErrors.length > 0)
+  assert.ok(ends.every(e => typeof e.ms == 'number'))
+  assert.deepEqual(events.filter(e => e.type == 'decision').map(e => e.status), ['warn', 'pass'])
+  assert.equal(events.filter(e => e.type == 'round:start').length, 2)
+  assert.equal(events.filter(e => e.type == 'node:start' && e.node == 'strategy').length, 2) // 变式无效 → redo 重跑策略
+  assert.equal(events.filter(e => e.type == 'retry')[0]?.redo, true)
+})

@@ -1,6 +1,8 @@
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
+import {appendFileSync, mkdirSync} from 'node:fs'
 import {extname} from 'node:path'
+import {randomUUID} from 'node:crypto'
 import {run} from './workflow.mjs'
 import {isConfigured} from './deepseek.mjs'
 
@@ -10,6 +12,20 @@ if (process.getBuiltinModule('fs').existsSync('.env')) process.loadEnvFile()
 // 配置了 API Key 才算接入了真实模型
 const live = isConfigured()
 
+// 过程日志：每次 POST 追加到 logs/runs.jsonl（JSONL，一行一个事件，按 runId 过滤）
+mkdirSync('logs', {recursive: true})
+const LOG_FILE = 'logs/runs.jsonl'
+function createLogger(runId) {
+  let seq = 0
+  return event => {
+    try {
+      appendFileSync(LOG_FILE, JSON.stringify({ts: new Date().toISOString(), runId, seq: seq++, ...event}) + '\n')
+    } catch (e) {
+      console.error('写日志失败：' + e.message)
+    }
+  }
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -17,8 +33,11 @@ const MIME = {
   '.woff2': 'font/woff2'
 }
 
+const PORT = Number(process.env.PORT) || 3000
+
 createServer(async (req, res) => {
   let stream = false
+  let log = null
   const send = obj => {
     if (stream) return res.end(JSON.stringify(obj) + '\n')
     res.setHeader('Content-Type', 'application/json')
@@ -29,6 +48,7 @@ createServer(async (req, res) => {
     if (req.url === '/api/variant-tasks') {
       if (req.method === 'GET') return send({live, mock: process.env.LOCAL_FIXTURE === '1'})
       if (!live || req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json')) return send({error: '请先配置模型'})
+      log = createLogger(randomUUID())
       let raw = ''
       req.setEncoding('utf8')
       for await (const part of req) {
@@ -47,10 +67,11 @@ createServer(async (req, res) => {
       ) return send({error: '请检查题目或调整要求长度'})
       stream = req.headers.accept === 'application/x-ndjson'
       if (stream) res.writeHead(200, {'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
-      // [工作流入口] 校验通过后交给 run()；stream 模式下把阶段进度逐行推给前端
+      // [工作流入口] 校验通过后交给 run()；stream 模式下把阶段进度逐行推给前端，全过程事件写入日志
       return send(await run({text, image, requests}, undefined, stage => {
+        log({type: 'stage', stage})
         if (stream) res.write(JSON.stringify({stage}) + '\n')
-      }))
+      }, log))
     }
     // 其余路径只放行构建产物
     const path = req.url === '/' ? '/index.html' : req.url
@@ -62,6 +83,7 @@ createServer(async (req, res) => {
     res.setHeader('Content-Type', MIME[extname(path)] || 'application/octet-stream')
     res.end(file)
   } catch (e) {
+    log?.({type: 'request:error', error: e.message, stack: e.stack})
     send({error: e.message.includes('节点') ? e.message : '请求失败，请检查输入和图片大小。'})
   }
-}).listen(3000, '127.0.0.1', () => console.log('http://127.0.0.1:3000'))
+}).listen(PORT, '127.0.0.1', () => console.log('http://127.0.0.1:' + PORT))

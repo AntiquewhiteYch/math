@@ -29,3 +29,9 @@ pnpm start
 - pnpm start 未配置密钥时体验和倍题交互，配置后走真实服务。
 
 手机窄屏下可选择拍照或相册，桌面支持截图粘贴。浏览器先缩放并重新编码图片。图片仅在提交时发送。模拟手机视口可在 Chrome 开发者工具中启用，服务默认仅本机访问。开发依据仅为工作流 V1.1 和四节点 V0.1。
+
+## 进程守护（PM2，可选）
+
+先停掉 `pnpm start` 起的服务（避免 3000 端口占用），再执行 `pnpm pm2:start`。配置见 `ecosystem.config.cjs`：单实例，进程异常退出自动拉起，内存超过 300M 自动重启，5 秒内连续崩溃 10 次停止。端口可用 `PORT=3100 pnpm pm2:start` 覆盖。
+
+常用命令：`pnpm pm2:status` 看状态，`pnpm pm2:restart` 改代码后重启，`pnpm pm2:logs` 看标准输出日志，`pnpm pm2:stop` 停止，`pnpm pm2:delete` 移除。Windows 不支持开机自启；Linux 可用 `pm2 startup` + `pm2 save`。

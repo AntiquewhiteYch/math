@@ -1,0 +1,320 @@
+// 日志查看器：读取 logs/runs.jsonl，把运行过程整理成可读摘要
+// 用法：pnpm logs [runId前缀] [-n 数量]    默认看最近 1 次（或指定 run）的每轮摘要
+//       pnpm logs --list [-n 数量]        只看索引列表
+//       pnpm logs <runId前缀> --detail    追加节点级过程明细；--verbose 再含完整入参/输出与 stage；--json 输出格式化原始事件
+import {readFileSync} from 'node:fs'
+
+const FILE = 'logs/runs.jsonl'
+const args = process.argv.slice(2)
+let limit = null, prefix = '', verbose = false, json = false, listMode = false, detail = false
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--json') json = true
+  else if (args[i] === '--verbose' || args[i] === '-v') verbose = true
+  else if (args[i] === '--detail' || args[i] === '-d') detail = true
+  else if (args[i] === '--list' || args[i] === '-l') listMode = true
+  else if (args[i] === '-n') limit = Math.max(1, Number(args[++i]) || 1)
+  else prefix = args[i]
+}
+if (verbose) detail = true
+
+// 终端支持颜色时才着色
+const paint = (code, s) => process.stdout.isTTY && !process.env.NO_COLOR ? '\x1b[' + code + 'm' + s + '\x1b[0m' : String(s)
+const green = s => paint(32, s), red = s => paint(31, s), yellow = s => paint(33, s), dim = s => paint(2, s), bold = s => paint(1, s)
+
+const CHECK_LABELS = {
+  mathematical_correctness: '数学正确性',
+  core_knowledge_consistency: '核心考点一致性',
+  question_completeness: '题目完整性',
+  variation_effectiveness: '变式有效性',
+  difficulty_alignment: '难度合理性'
+}
+const STRATEGY_NAMES = {A: '改变数字', B: '改变场景', C: '改变条件', D: '改变解题切入点'}
+const fmtStrategy = arr => (arr || []).map(s => STRATEGY_NAMES[s] ? `${s} ${STRATEGY_NAMES[s]}` : s).join('、')
+
+const fmtTime = ts => {
+  const d = new Date(ts), p = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+const indent = (s, pad = 2) => String(s).split('\n').map(l => ' '.repeat(pad) + l).join('\n')
+const showJSON = obj => indent(JSON.stringify(obj, null, 2), 2)
+const oneLine = (s, n = 40) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim()
+  return t.length > n ? t.slice(0, n) + '…' : t
+}
+const field = (label, val) => `  ${label}：${val === null || val === undefined || val === '' ? '—' : val}`
+
+// 1. 读 JSONL，按 runId 分组（保持出现顺序）
+let raw
+try {
+  raw = readFileSync(FILE, 'utf8')
+} catch {
+  console.log('还没有日志：' + FILE + ' 不存在。启动服务并生成一次后再看。')
+  process.exit(0)
+}
+const runs = new Map()
+for (const line of raw.split('\n')) {
+  if (!line.trim()) continue
+  try {
+    const e = JSON.parse(line)
+    if (!runs.has(e.runId)) runs.set(e.runId, [])
+    runs.get(e.runId).push(e)
+  } catch {/* 跳过坏行 */}
+}
+if (!runs.size) {
+  console.log('日志文件是空的。')
+  process.exit(0)
+}
+
+function outcomeOf(list) {
+  const err = list.find(e => e.type === 'run:error') || list.find(e => e.type === 'request:error')
+  if (err) return {icon: '✗', text: '异常：' + err.error}
+  if (!list.some(e => e.type === 'run:end')) return {icon: '…', text: '未结束'}
+  if (list.some(e => e.type === 'fallback')) return {icon: '✗', text: '拦截'}
+  if (list.some(e => e.type === 'stop')) return {icon: '■', text: '停止·识别不完整'}
+  const result = list.find(e => e.type === 'run:end').result
+  return result?.notice ? {icon: '⚠', text: '带提示通过'} : {icon: '✓', text: '通过'}
+}
+const paintOutcome = out => out.icon === '✓' ? green(out.icon + ' ' + out.text) : out.icon === '⚠' ? yellow(out.icon + ' ' + out.text) : red(out.icon + ' ' + out.text)
+
+// 按前缀找 runId；找不到/多个时直接退出
+function resolve(prefix) {
+  const matches = [...runs.keys()].filter(id => id.startsWith(prefix))
+  if (!matches.length) {
+    console.log('没有匹配的 runId：' + prefix)
+    process.exit(1)
+  }
+  if (matches.length > 1) {
+    console.log('匹配到多个 run，请给更长的前缀：')
+    matches.forEach(m => console.log('  ' + m))
+    process.exit(1)
+  }
+  return matches[0]
+}
+
+// 2. 索引列表模式
+if (listMode) {
+  const recent = [...runs.entries()].slice(-(limit ?? 10))
+  console.log(`最近 ${recent.length} 次（pnpm logs <runId前缀> 看摘要）\n`)
+  for (const [id, list] of recent) {
+    const start = list.find(e => e.type === 'run:start')
+    const end = list.find(e => e.type === 'run:end')
+    const rounds = list.filter(e => e.type === 'round:start').length
+    const ms = end ? (end.ms / 1000).toFixed(1) + 's' : '-'
+    console.log(`${id.slice(0, 8)}  ${fmtTime(list[0].ts)}  ${paintOutcome(outcomeOf(list))}  ${rounds}轮 ${ms}  ${oneLine(start?.input?.text, 32) || '(图片题)'}`)
+  }
+  process.exit(0)
+}
+
+// --json：要求指定 run，输出格式化后的原始事件
+if (json) {
+  if (!prefix) {
+    console.log('--json 需要指定 runId 前缀，例如 pnpm logs 4dbd35dc --json')
+    process.exit(1)
+  }
+  runs.get(resolve(prefix)).slice().sort((a, b) => a.seq - b.seq).forEach(e => console.log(JSON.stringify(e, null, 2)))
+  process.exit(0)
+}
+
+// 3. 把事件按轮次归并
+function buildRounds(list) {
+  const rounds = []
+  let cur = null
+  for (const e of list) {
+    if (e.type === 'round:start') {
+      cur = {round: e.round, redo: e.redo, mode: null, attempts: {}, failures: [], strategy: null, generate: null, validate: null, decision: null, action: null}
+      rounds.push(cur)
+    } else if (!cur) {
+      continue
+    } else if (e.type === 'node:start' && e.node === 'generate') {
+      cur.mode = e.input?.mode
+    } else if (e.type === 'node:end') {
+      cur.attempts[e.node] = (cur.attempts[e.node] || 0) + 1
+      if (e.ok) {
+        if (e.node === 'strategy') cur.strategy = e.output
+        else if (e.node === 'generate') cur.generate = e.output
+        else if (e.node === 'validate') cur.validate = e.output
+      } else {
+        cur.failures.push(`第${e.attempt}次 ${e.node}：${e.error || 'Schema 不通过：' + (e.schemaErrors || []).join('；')}`)
+      }
+    } else if (e.type === 'decision') {
+      cur.decision = e
+    } else if (e.type === 'retry') {
+      cur.action = `→ 第 ${e.nextRound} 轮：${e.redo ? '重选策略 + 重新生成' : '沿用策略，修正上一版'}（累计错误 ${e.errors} 条）`
+    } else if (e.type === 'fallback') {
+      cur.action = '✗ 3 轮未通过，拦截题目'
+    }
+  }
+  const last = rounds.at(-1)
+  if (last && !last.action && last.decision) {
+    last.action = last.decision.status === 'pass' ? '✓ 通过' : last.decision.status === 'warn' ? '⚠ 带提示放行' : '✗ 拦截'
+  }
+  return rounds
+}
+
+// 4. 摘要模式：每轮做了什么
+// 第 1 轮是首次选择/生成；后续 redo=true 才是重新决策策略并重新生成；redo=false 是沿用策略修正
+const roundKind = r => {
+  const gen = r.mode ? (r.redo ? (r.round === 1 ? ' · 首次生成' : ' · 重新生成') : ' · 修正上一版') : ''
+  return (r.round === 1 ? '首次选策略' : r.redo ? '重选策略' : '沿用策略') + gen
+}
+function printRoundSummary(r, prev) {
+  console.log(bold(`第 ${r.round} 轮（${roundKind(r)}）`))
+  if (r.strategy) {
+    console.log(`  策略：${fmtStrategy(r.strategy.selected_strategies)} · 目标难度 ${r.strategy.target_difficulty} · 保持考点：${(r.strategy.core_knowledge || []).join('；')}`)
+    if (r.strategy.reason) console.log(`  理由：${r.strategy.reason}`)
+  } else if (prev?.strategy) {
+    console.log(`  策略：沿用第 ${prev.round} 轮（${fmtStrategy(prev.strategy.selected_strategies)} · 目标难度 ${prev.strategy.target_difficulty}）`)
+  }
+  if (r.generate) {
+    console.log(`  生成：${r.generate.question_text}`)
+    console.log(`  答案：${r.generate.answer}`)
+    console.log('  解析：' + String(r.generate.explanation ?? '').replace(/\n/g, '\n        '))
+    if (r.generate.applied_strategies?.length) console.log(`  实际策略：${fmtStrategy(r.generate.applied_strategies)}`)
+    if (r.generate.generation_notes) console.log(`  生成说明：${r.generate.generation_notes}`)
+  }
+  if (r.decision) {
+    const v = r.decision.validation
+    const st = r.decision.status
+    const allPass = Object.values(v.checks || {}).every(c => c.status === 'pass' && c.severity === 'none')
+    console.log(`  校验：${st === 'pass' ? green('pass') : st === 'warn' ? yellow('warn') : red(st)}${allPass ? '（五项全部通过）' : ''}`)
+    for (const [k, c] of Object.entries(v.checks || {})) {
+      if (c.status === 'pass' && c.severity === 'none') continue
+      console.log(`    ${red('✗')} ${CHECK_LABELS[k] || k} [${c.status}/${c.severity}]：${c.issue}${c.suggestion ? ' → ' + c.suggestion : ''}`)
+    }
+    if (v.summary) console.log(`  说明：${v.summary}`)
+  } else {
+    console.log('  校验：本轮未产出有效校验结果')
+  }
+  for (const f of r.failures) console.log(`  ${red('重试')}：${f}`)
+  if (r.action) console.log(`  ${r.action}`)
+  console.log()
+}
+
+function printSummary(list) {
+  const start = list.find(e => e.type === 'run:start')
+  const end = list.find(e => e.type === 'run:end')
+  const out = outcomeOf(list)
+  const rounds = buildRounds(list)
+  console.log(bold(`run ${list[0].runId}`))
+  console.log(`时间：${fmtTime(start.ts)}${end ? '  ·  耗时 ' + (end.ms / 1000).toFixed(1) + 's' : ''}  ·  ${rounds.length} 轮  ·  ${out.icon} ${out.text}`)
+  if (start?.input?.text) console.log('原题：' + start.input.text)
+  if (start?.input?.requests?.length) console.log('教师要求：' + start.input.requests.join(' / '))
+  if (start?.input?.image) console.log(`图片：${start.input.image.mime || 'image'} ${start.input.image.chars} 字符`)
+  console.log()
+  if (rounds.length) rounds.forEach((r, i) => printRoundSummary(r, rounds[i - 1]))
+  if (list.some(e => e.type === 'stop')) console.log('■ 停止：原题识别不完整，未进入策略/生成\n')
+  const err = list.find(e => e.type === 'run:error') || list.find(e => e.type === 'request:error')
+  if (err) console.log(`✗ 异常：${err.error}\n`)
+  if (end?.result?.notice) console.log('提示：' + end.result.notice)
+}
+
+// 5. 节点级过程明细（--detail）
+function formatOutput(node, o) {
+  if (!o || typeof o !== 'object') return showJSON(o)
+  if (node === 'analyze') {
+    return [
+      field('识别状态', o.recognition_status),
+      field('题目', o.question_text),
+      field('学科/年级/题型', [o.subject, o.grade, o.question_type].filter(Boolean).join(' / ')),
+      field('核心考点', (o.core_knowledge || []).join('；')),
+      field('辅助考点', (o.auxiliary_knowledge || []).join('；') || '无'),
+      field('原题难度', o.difficulty),
+      field('解题思路', o.solution_approach),
+      field('原题解析', o.original_explanation),
+      field('不确定项', (o.uncertainties || []).join('；') || '无')
+    ].join('\n')
+  }
+  if (node === 'strategy') {
+    return [
+      field('目标难度', o.target_difficulty),
+      field('变式策略', fmtStrategy(o.selected_strategies)),
+      field('保持考点', (o.core_knowledge || []).join('；')),
+      field('理由', o.reason)
+    ].join('\n')
+  }
+  if (node === 'generate') {
+    return [
+      `  变式题：${o.question_text}`,
+      `  答案：${o.answer}`,
+      '  解析：',
+      indent(o.explanation, 4),
+      field('实际采用策略', fmtStrategy(o.applied_strategies)),
+      field('生成说明', o.generation_notes || '—')
+    ].join('\n')
+  }
+  return showJSON(o)
+}
+
+function printDetail(list) {
+  const inputSummary = (node, d = {}) => {
+    if (node === 'analyze') return '题目：' + oneLine(d.text, 80)
+    if (node === 'strategy') return `要求：${oneLine((d.requests || []).join(' / '), 40) || '无'}${d.errors?.length ? ' + 纠错 ' + d.errors.length + ' 条' : ''}`
+    if (node === 'generate') return `mode=${d.mode}${d.previous ? ' + 上一版题目' : ''}${d.errors?.length ? ' + 纠错 ' + d.errors.length + ' 条' : ''}`
+    if (node === 'validate') return '校验：' + oneLine(d.question?.question_text, 80)
+    return ''
+  }
+  const out = outcomeOf(list)
+  console.log(bold('过程明细：'))
+  for (const e of list) {
+    const tag = e.round ? ` 第${e.round}轮` : ''
+    if (e.type === 'stage') {
+      if (verbose) console.log(dim('· ' + e.stage))
+    } else if (e.type === 'round:start') {
+      const kind = e.round === 1 ? '首次选策略' : e.redo ? '重选策略' : '沿用策略，修正上一版'
+      console.log('\n' + bold(`── 第 ${e.round} 轮（${kind}）──`))
+    } else if (e.type === 'node:start') {
+      console.log(`\n▶ ${bold(e.node)}${tag} 第${e.attempt}次尝试  ${dim(inputSummary(e.node, e.input))}`)
+      if (verbose) console.log(dim(showJSON(e.input)))
+    } else if (e.type === 'node:end') {
+      const sec = (e.ms / 1000).toFixed(1) + 's'
+      if (e.ok) {
+        console.log(green(`  ✓ ${sec}`))
+        if (e.node === 'validate') {
+          if (verbose) console.log(dim(showJSON(e.output)))
+        } else {
+          console.log(formatOutput(e.node, e.output))
+          if (verbose) console.log(dim(showJSON(e.output)))
+        }
+      } else {
+        console.log(red(`  ✗ ${sec}`))
+        if (e.error) console.log(red('  异常：' + e.error))
+        if (e.schemaErrors?.length) console.log(red('  Schema 不通过：') + '\n' + indent(e.schemaErrors.map(x => '- ' + x).join('\n'), 4))
+        if (e.output !== undefined) console.log(dim('  模型返回：') + '\n' + showJSON(e.output))
+        if (e.raw) console.log(dim('  原始返回：') + '\n' + indent(e.raw, 4))
+      }
+    } else if (e.type === 'decision') {
+      const v = e.validation
+      const label = e.status === 'pass' ? green(e.status) : e.status === 'warn' ? yellow(e.status) : red(e.status)
+      console.log(`\n决策：${label}  ${dim(`overall=${v.overall_result} display=${v.display_decision} failure_type=${v.failure_type}`)}`)
+      for (const [k, c] of Object.entries(v.checks)) {
+        const name = CHECK_LABELS[k] || k
+        if (c.status === 'pass' && c.severity === 'none') console.log(`  ${green('✓')} ${name}`)
+        else console.log(`  ${red('✗')} ${name} [${c.status}/${c.severity}]：${c.issue}${c.suggestion ? ' → ' + c.suggestion : ''}`)
+      }
+      if (v.summary) console.log(dim('  说明：' + v.summary))
+    } else if (e.type === 'retry') {
+      console.log(`→ 进入第 ${e.nextRound} 轮（${e.redo ? '重选策略' : '沿用策略修正'}），累计错误 ${e.errors} 条`)
+    } else if (e.type === 'stop') {
+      console.log(`\n■ ${red('停止')}：原题识别不完整，不进入策略/生成`)
+    } else if (e.type === 'fallback') {
+      console.log(`\n■ ${red('兜底')}：3 轮仍未通过，拦截题目（累计错误 ${e.errors} 条）`)
+    } else if (e.type === 'run:end') {
+      const r = e.result || {}
+      console.log(`\nrun 结束  ${(e.ms / 1000).toFixed(1)}s  ${out.icon} ${out.text}`)
+      if (r.question?.question_text) console.log('变式题：' + r.question.question_text)
+      if (r.notice) console.log('提示：' + r.notice)
+    } else if (e.type === 'run:error' || e.type === 'request:error') {
+      console.log(red(`\n✗ ${e.type === 'run:error' ? 'run' : '请求'}异常：${e.error}`))
+      if (verbose && e.stack) console.log(dim(indent(e.stack, 2)))
+    }
+  }
+}
+
+// 6. 对照目标 run 输出摘要（+ 可选明细）
+const targets = prefix ? [resolve(prefix)] : [...runs.keys()].slice(-(limit ?? 1))
+targets.forEach((id, i) => {
+  if (i) console.log('\n' + '─'.repeat(60) + '\n')
+  const list = runs.get(id).slice().sort((a, b) => a.seq - b.seq)
+  printSummary(list)
+  if (detail) printDetail(list)
+})
