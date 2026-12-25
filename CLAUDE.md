@@ -9,6 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 这是 AI 产品经理学习作品，上级目录 `../../AGENTS.md` 的规则同样适用：不编造指标/运行结果、只用公开或合成数据、不改学习笔记。
 - Git：个人项目，用户要求直接在 `main` 上提交并推送到 `origin/main`，不需要切分支。
 - 设计基线文档：`docs/AI错题变式出题系统_AI工作流设计方案_V1.1.md`（产品边界与流程）、`docs/AI错题变式出题系统_四节点Schema与Prompt_V0.1.md`（字段与 Prompt 初稿）。**设计与实现有差异时，以 README「实现边界」和代码为准**（比如设计里的反馈路由未实现，见下）。
+- `docs/产品问题记录.md`：从 AI 产品经理面试价值角度记录的产品问题清单（现状/方案/验证/面试价值）；有新问题、教师反馈或评测证据时更新，不编造数据。
 
 ## 常用命令
 
