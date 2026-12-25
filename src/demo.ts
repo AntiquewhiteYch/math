@@ -28,7 +28,9 @@ export function demo({text, requests}: TaskState) {
     analysis: {
       core_knowledge: ['和倍关系'],
       grade: '小学数学',
-      solution_approach: hard ? '先根据相差的份数和数量求出 1 份，再求总数。' : '把一份量看作 1 份，找出总份数，先求 1 份再求总数。'
+      solution_approach: hard ? '先根据相差的份数和数量求出 1 份，再求总数。' : '把一份量看作 1 份，找出总份数，先求 1 份再求总数。',
+      original_answer: (+m[1] * (1 + +m[2])) + ' 页',
+      original_explanation: '把已读页数看作 1 份，剩下的页数是 ' + m[2] + ' 份，共 ' + (1 + +m[2]) + ' 份，' + m[1] + ' × ' + (1 + +m[2]) + ' = ' + (+m[1] * (1 + +m[2])) + '（页）。'
     },
     strategy: {
       target_difficulty: hard ? '提高' : '基础',

@@ -28,6 +28,26 @@ function App() {
     return () => document.removeEventListener('paste', paste)
   })
 
+  // 支持把图片文件直接拖进页面（桌面端）
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    function over(e: DragEvent) {
+      if (hasFiles(e)) e.preventDefault() // 页面任意位置都可放下，并阻止浏览器直接打开文件
+    }
+    function drop(e: DragEvent) {
+      const files = [...(e.dataTransfer?.files || [])]
+      if (!files.length) return
+      e.preventDefault()
+      upload(files.find(f => f.type.startsWith('image/')) || files[0])
+    }
+    document.addEventListener('dragover', over)
+    document.addEventListener('drop', drop)
+    return () => {
+      document.removeEventListener('dragover', over)
+      document.removeEventListener('drop', drop)
+    }
+  })
+
   const [mock, setMock] = useState(false)
   const [live, setLive] = useState(false)
   const [task, setTask] = useState(init)
@@ -115,11 +135,13 @@ function App() {
     const data = {...task, requests: r ? [...task.requests, r] : task.requests}
     try {
       if (!DEMO && !live) throw Error('未配置模型，请在 .env 配置 MODEL_KEY 并重启服务。')
-      const result = DEMO ? demo(data) : await submit({text: task.text, image, requests: data.requests}, setStage)
+      // 已识别过图片：后续调整用识别出的文本，不重复上传图片；页面上的原图和输入框保持用户输入的样子
+      const result = DEMO ? demo(data) : await submit({text: task.recognized || task.text, image: task.recognized ? '' : image, requests: data.requests}, setStage)
       if (result.error) throw Error(result.error)
-      save({...data, text: result.analysis.question_text || task.text, result})
+      // 识别结果只记在 task.recognized 供后续提交使用，不改输入框文本、不移除图片预览
+      const recognized = result.analysis.recognition_status === 'complete' && result.analysis.question_text ? result.analysis.question_text : task.recognized
+      save({...data, recognized, result})
       setFeedback('')
-      if (result.analysis.recognition_status === 'complete') setImage('')
       requestAnimationFrame(() => {
         if (matchMedia('(max-width:740px)').matches) resultBox.current?.scrollIntoView({behavior: 'smooth', block: 'start'})
       })
@@ -145,19 +167,18 @@ function App() {
           <article>
             <div>
               <b>01　原题</b>
-              <button disabled={busy} onClick={() => reset()}>＋ 新题</button>
             </div>
             {image && (
               <>
-                <img alt="题目预览" src={image}/>
+                <img alt="题目预览" src={image} draggable={false}/>
                 <div>
                   <small>{DEMO ? '演示仅预览，识别需连接模型' : live ? '请确认题目清晰完整' : '未配置模型，仅预览'}</small>
-                  <button disabled={busy} onClick={() => setImage('')}>移除</button>
                 </div>
               </>
             )}
-            <textarea aria-label="原题" disabled={busy} placeholder="输入题目，或直接粘贴截图" value={task.text} onChange={e => {
+            <textarea aria-label="原题" disabled={busy} placeholder="输入题目，或粘贴 / 拖入截图" value={task.text} onChange={e => {
               setMsg('')
+              if (task.result || task.recognized) setImage('') // 已生成过的任务改成新文字题时，旧图不再保留
               save({...init, text: e.target.value})
             }}/>
             <div className="tools">
@@ -170,14 +191,16 @@ function App() {
                 e.target.value = ''
               }}/></label>
               {DEMO && <button disabled={busy} onClick={() => reset(sample)}>载入示例</button>}
+              <button disabled={busy} title="清空当前题目与结果" onClick={() => reset()}>清空重来</button>
             </div>
-            <button className="primary" disabled={busy || reading || (!DEMO && !live) || (DEMO && !!image) || (!image && !task.text.trim())} onClick={() => go()}>
+            <button className="primary" disabled={busy || reading || (!DEMO && !live) || (DEMO && !!image) || (!image && !task.text.trim() && !task.recognized)} onClick={() => go()}>
               {reading ? '正在处理图片…' : busy ? stage + '…' : DEMO && image ? '演示模式仅支持图片预览' : !DEMO && !live ? '请先配置模型' : '生成一道变式题　→'}
             </button>
             {busy && <progress aria-label={stage}/>}
             {msg && <p role="alert">{msg}</p>}
             {a && <p><MathText s={`${a.grade ?? ''}　${a.core_knowledge.join(' · ')}`}/></p>}
-            {a?.solution_approach && <aside><b>原题解题思路</b><br/><MathText s={a.solution_approach}/></aside>}
+            {a?.original_answer && <aside><b>原题答案</b><br/><MathText s={a.original_answer}/></aside>}
+            {a?.original_explanation && <aside><b>原题解析</b><br/><MathText s={a.original_explanation}/></aside>}
             {task.requests.length > 0 && <p>调整记录　{task.requests.join(' / ')}</p>}
           </article>
           <article ref={resultBox}>

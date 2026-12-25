@@ -220,6 +220,7 @@ function formatOutput(node, o) {
       field('辅助考点', (o.auxiliary_knowledge || []).join('；') || '无'),
       field('原题难度', o.difficulty),
       field('解题思路', o.solution_approach),
+      field('原题答案', o.original_answer),
       field('原题解析', o.original_explanation),
       field('不确定项', (o.uncertainties || []).join('；') || '无')
     ].join('\n')

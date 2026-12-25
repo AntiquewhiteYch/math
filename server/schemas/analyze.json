@@ -54,7 +54,14 @@
         "string",
         "null"
       ],
-      "description": "原题主要解题思路"
+      "description": "原题主要解题思路（简要方法概述，不需要完整过程）"
+    },
+    "original_answer": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "原题标准答案（含必要单位，公式用 $ 包围）；无法可靠确定时为 null"
     },
     "difficulty": {
       "type": [
@@ -74,7 +81,7 @@
         "string",
         "null"
       ],
-      "description": "原题简要解析"
+      "description": "原题完整解题过程和解析，结论需与 original_answer 一致；无法可靠给出时为 null"
     },
     "uncertainties": {
       "type": "array",

@@ -2,6 +2,7 @@
 export interface TaskState {
   text: string
   requests: string[]
+  recognized?: string // 图片识别出的题目文本：只供后续提交使用，不改页面输入框、不移除图片预览
   result: VariantResult | null
 }
 

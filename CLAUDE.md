@@ -55,7 +55,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
    - `block`：关键三项 `mathematical_correctness` / `core_knowledge_consistency` / `question_completeness` 任一非 pass 或 severity 非 none；或任一 `critical`；或 `failure_type` ∈ {`mathematical_error`, `core_knowledge_deviation`, `incomplete_or_ambiguous`}。
    - `pass`：五项全 `pass`+`none`，且 `overall_result=pass`、`display_decision=display`、`failure_type=none`。
    - `warn`：`variation_effectiveness` 或 `difficulty_alignment` 未 pass，且 `failure_type` ∈ {`none`, `variation_insufficient`, `difficulty_mismatch`, `multiple_issues`}；其余 `block`。
-5. **教师要求**：前端把每次调整（快捷按钮「换个场景/提高难度/恢复基础」或自定义输入）追加进 `task.requests`，**每次调整重跑全部四节点**；不做设计文档里的反馈路由、节点级续跑、持久纠错库，冲突以最新为准靠模型理解。`reset()`（新题/载入示例）清空 `requests` 与 `result`。
+5. **教师要求**：前端把每次调整（快捷按钮「换个场景/提高难度/恢复基础」或自定义输入）追加进 `task.requests`，**每次调整重跑全部四节点**；不做设计文档里的反馈路由、节点级续跑、持久纠错库，冲突以最新为准靠模型理解。`reset()`（清空重来/载入示例）清空 `requests` 与 `result`。
 6. **onEvent**：`run(input, call, progress, onEvent)` 第 4 个可选参数，默认为空函数；在所有关键位置 emit 结构化事件（见「过程日志」），测试也用它验证流程。
 
 ### 模型调用 `server/deepseek.mjs`
@@ -75,9 +75,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### 前端 `src/`
 
 - 模式：`DEMO`（`import.meta.env.MODE === 'demo'`，仅 `pnpm demo`）→ 不请求 `/api`、不调模型，走 `src/demo.ts`（只认内置和倍题句式：页数 1–999、倍数 2–20，调整词「难/提高」「简单/基础」「换/场景」），默认填示例题、显示「载入示例」按钮，localStorage key `math-demo`。否则启动时 `GET /api/variant-tasks` 决定：`mock`（固定响应） / `live`（已配置 key） / 都不是则显示「未配置模型」且禁用生成。
-- localStorage key = `math-` + `demo`(pnpm demo) | `mock` | `true`(live) | `false`(未配置)；只存 `{text, requests, result}`，图片不保存，只在提交时随请求发送。
-- 图片：粘贴/上传/拍照 → canvas 压成最长边 ≤2400 的 JPEG，`toDataURL` 超 5.8M 字符再降质；DEMO 且有图片时禁止提交（演示模式只能预览），非 DEMO 未配置模型时生成按钮禁用。
-- 成功返回后，若 `analysis.question_text` 非空则用它替换输入框文本；识别 `complete` 时清空预览图。
+- localStorage key = `math-` + `demo`(pnpm demo) | `mock` | `true`(live) | `false`(未配置)；只存 `{text, requests, recognized?, result}`，图片不保存，只在提交时随请求发送。
+- 图片：粘贴/拖入/上传/拍照 → canvas 压成最长边 ≤2400 的 JPEG，`toDataURL` 超 5.8M 字符再降质；DEMO 且有图片时禁止提交（演示模式只能预览），非 DEMO 未配置模型时生成按钮禁用。
+- 成功返回后不改动输入框文本、不移除图片预览：识别 `complete` 时把 `analysis.question_text` 记到 `task.recognized`（存 localStorage），后续提交用 `text=recognized` 且不再传 `image`（避免重复识图）；用户编辑输入框或重新上传图片会重置它。
 - `src/MathText.tsx` 用 KaTeX 渲染 `$...$` / `$$...$$`（`throwOnError: false`）。`src/types.ts` 对 `result` 用 `any`，字段以 schema 为准。样式在 `src/style.css`。
 
 ## 已知边界（README 为准）

@@ -1,7 +1,7 @@
 import {createServer} from 'node:http'
 
 // 固定响应：任何输入都返回同一道样例题 2x+1=5，用于验证前后端接口链路
-const analysis = {question_text: '2x=4', subject: '数学', recognition_status: 'complete', grade: null, question_type: null, core_knowledge: ['方程'], auxiliary_knowledge: [], solution_approach: null, difficulty: '基础', original_explanation: null, uncertainties: []}
+const analysis = {question_text: '2x=4', subject: '数学', recognition_status: 'complete', grade: null, question_type: null, core_knowledge: ['方程'], auxiliary_knowledge: [], solution_approach: '两边同时除以 2', original_answer: 'x=2', difficulty: '基础', original_explanation: '两边同时除以 2，得 $x=2$。', uncertainties: []}
 const strategy = {target_difficulty: '基础', selected_strategies: ['C'], core_knowledge: ['方程'], reason: '改变条件'}
 const generate = {question_text: '2x+1=5', answer: '2', explanation: '2x=4', applied_strategies: ['C'], generation_notes: ''}
 const checks = {}

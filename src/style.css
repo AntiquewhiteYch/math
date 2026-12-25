@@ -28,6 +28,7 @@ center {padding: 85px 0}
 em {display: block; font: italic 44px Georgia; color: #87afa3; margin-bottom: 20px}
 aside, details, summary {background: #f1f6f4}
 aside, details {padding: 16px; border-radius: 10px; white-space: pre-wrap; overflow: auto}
+aside {margin-top: 12px}
 .choices {justify-content: start; gap: 6px; flex-wrap: wrap; margin-top: 22px}
 form {padding: 8px}
 h3 {white-space: pre-wrap; font-weight: 500; overflow: auto}
