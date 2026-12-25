@@ -5,6 +5,7 @@
     "scripts": {
         "start": "node server/server.mjs",
         "dev": "vite",
+        "demo": "vite --mode demo --open",
         "build": "vite build",
         "test": "node --test server/",
         "mock": "node server/local.mjs",

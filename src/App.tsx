@@ -4,8 +4,11 @@ import {demo, sample} from './demo'
 import {submit} from './api'
 import type {TaskState} from './types'
 
-/** 初始任务状态 */
-const init: TaskState = {text: sample, requests: [], result: null}
+// 只有 pnpm demo（vite --mode demo）走本地演示；pnpm start / dev / build 下为 false，走正常模型流程
+const DEMO = import.meta.env.MODE === 'demo'
+
+/** 初始任务状态（演示模式默认填入示例题，正常模式留空） */
+const init: TaskState = {text: DEMO ? sample : '', requests: [], result: null}
 
 function App() {
   const [stage, setStage] = useState('')
@@ -37,17 +40,17 @@ function App() {
   useEffect(() => {
     async function start() {
       let l = false, fixture = false
-      if (location.protocol != 'file:') {
+      if (!DEMO && location.protocol != 'file:') {
         try {
           const config = await (await fetch('/api/variant-tasks')).json()
           l = config.live
           fixture = !!config.mock
           setMock(fixture)
-        } catch {/* 服务端未就绪时保持本地演示模式 */}
+        } catch {/* 服务端未就绪时保持未配置状态 */}
       }
       setLive(l)
       try {
-        setTask(JSON.parse(localStorage.getItem('math-' + (fixture ? 'mock' : l)) || 'null') || init)
+        setTask(JSON.parse(localStorage.getItem('math-' + (DEMO ? 'demo' : fixture ? 'mock' : l)) || 'null') || init)
       } catch {/* 本地保存损坏时回到初始状态 */}
     }
     start()
@@ -56,7 +59,7 @@ function App() {
   function save(v: TaskState) {
     setTask(v)
     try {
-      localStorage.setItem('math-' + (mock ? 'mock' : live), JSON.stringify(v))
+      localStorage.setItem('math-' + (DEMO ? 'demo' : mock ? 'mock' : live), JSON.stringify(v))
     } catch {
       setMsg('浏览器无法保存任务。')
     }
@@ -111,7 +114,8 @@ function App() {
     // [要求累积] 教师要求按时间顺序累积，冲突以最新为准（由模型理解）
     const data = {...task, requests: r ? [...task.requests, r] : task.requests}
     try {
-      const result = live ? await submit({text: task.text, image, requests: data.requests}, setStage) : demo(data)
+      if (!DEMO && !live) throw Error('未配置模型，请在 .env 配置 MODEL_KEY 并重启服务。')
+      const result = DEMO ? demo(data) : await submit({text: task.text, image, requests: data.requests}, setStage)
       if (result.error) throw Error(result.error)
       save({...data, text: result.analysis.question_text || task.text, result})
       setFeedback('')
@@ -132,11 +136,11 @@ function App() {
     <>
       <header>
         <strong><i>∑</i> 变式练习</strong>
-        <small>{mock ? '模拟联调 · 固定响应' : live ? '模型模式' : '本地演示 · 未调用 AI'}</small>
+        <small>{DEMO ? '本地演示 · 未调用 AI' : mock ? '模拟联调 · 固定响应' : live ? '模型模式' : '未配置模型'}</small>
       </header>
       <main>
         <h1>从一道错题，练到举一反三。</h1>
-        <p>{mock ? '此模式仅验证接口。任意输入均返回固定方程示例，不执行真实识别或出题。' : live ? '输入一道数学题，生成同考点练习。上传前请遮挡学生姓名。' : '修改示例数字，体验变式出题。也可以粘贴截图预览。'}</p>
+        <p>{DEMO ? '修改示例数字，体验变式出题。也可以粘贴截图预览。' : mock ? '此模式仅验证接口。任意输入均返回固定方程示例，不执行真实识别或出题。' : live ? '输入一道数学题，生成同考点练习。上传前请遮挡学生姓名。' : '请在 .env 配置 MODEL_KEY 并重启服务。'}</p>
         <section>
           <article>
             <div>
@@ -147,7 +151,7 @@ function App() {
               <>
                 <img alt="题目预览" src={image}/>
                 <div>
-                  <small>{live ? '请确认题目清晰完整' : '演示仅预览，识别需连接模型'}</small>
+                  <small>{DEMO ? '演示仅预览，识别需连接模型' : live ? '请确认题目清晰完整' : '未配置模型，仅预览'}</small>
                   <button disabled={busy} onClick={() => setImage('')}>移除</button>
                 </div>
               </>
@@ -165,10 +169,10 @@ function App() {
                 upload(e.target.files?.[0])
                 e.target.value = ''
               }}/></label>
-              <button disabled={busy} onClick={() => reset(sample)}>载入示例</button>
+              {DEMO && <button disabled={busy} onClick={() => reset(sample)}>载入示例</button>}
             </div>
-            <button className="primary" disabled={busy || reading || !!(image && !live) || (!image && !task.text.trim())} onClick={() => go()}>
-              {reading ? '正在处理图片…' : busy ? stage + '…' : image && !live ? '演示模式仅支持图片预览' : '生成一道变式题　→'}
+            <button className="primary" disabled={busy || reading || (!DEMO && !live) || (DEMO && !!image) || (!image && !task.text.trim())} onClick={() => go()}>
+              {reading ? '正在处理图片…' : busy ? stage + '…' : DEMO && image ? '演示模式仅支持图片预览' : !DEMO && !live ? '请先配置模型' : '生成一道变式题　→'}
             </button>
             {busy && <progress aria-label={stage}/>}
             {msg && <p role="alert">{msg}</p>}

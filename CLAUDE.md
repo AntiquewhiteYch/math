@@ -17,11 +17,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `pnpm test`：`node --test server/`，8 个测试，不访问网络
 - 单文件：`node --test server/workflow.test.mjs`；按名称：`node --test --test-name-pattern "连续失败" server/`
 - `pnpm build`：Vite 构建前端到 `dist/`（服务端直接托管它）
-- `pnpm start`：启动 `server/server.mjs`，http://127.0.0.1:3000；`.env` 里有 `MODEL_KEY` 走真实模型，否则前端退回本地演示
+- `pnpm start`：启动 `server/server.mjs`，http://127.0.0.1:3000；`.env` 里有 `MODEL_KEY` 走真实模型，否则前端显示未配置模型并禁用生成（本地演示用 `pnpm demo`）
 - `pnpm mock`：同时起模拟模型（:3219，固定返回 `2x+1=5`）和服务端，验证接口链路，不调外部服务
 - `pnpm pm2:start` / `pm2:restart` / `pm2:stop` / `pm2:delete` / `pm2:status` / `pm2:logs`：PM2 进程守护（`ecosystem.config.cjs`，fork 单实例、`cwd` 项目根、异常退出 2s 后自动拉起、300M 内存重启、`PORT` 可覆盖；PM2 的 stdout 日志在 `~/.pm2/logs`，业务过程日志仍是 `logs/runs.jsonl`）。3000 被占用时先停掉 `pnpm start` 的进程
 - `pnpm logs [runId前缀]`：读 `logs/runs.jsonl`，默认打印最近 1 次运行的每轮摘要（策略/理由、生成题干/答案/解析、校验未通过项、重试、下一步动作），`-n 数量` 看最近多次；`--list` 只看索引列表；`--detail` 追加节点级过程明细，`--verbose` 再含完整入参/输出与 `stage`；`--json` 输出格式化原始事件（脚本 `scripts/logs.mjs`）
-- `pnpm dev`：Vite 开发服务器，`/api` 代理到 :3000（需服务端在运行，否则前端退回本地演示）
+- `pnpm dev`：Vite 开发服务器，`/api` 代理到 :3000（需服务端在运行，否则前端显示未配置模型）
+- `pnpm demo`：Vite 开发服务器以 `--mode demo` 启动本地演示（不调模型、不需要后端，仅支持 `src/demo.ts` 内置和倍题句式；`App.tsx` 里 `DEMO = import.meta.env.MODE === 'demo'` 控制，正常 `build`/`start`/`dev` 下 `DEMO=false` 不启用）
 - 无 lint / 类型检查脚本；`pnpm exec tsc --noEmit` 只检查 `src/`
 
 ## 架构
@@ -73,9 +74,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### 前端 `src/`
 
-- 启动时 `GET /api/variant-tasks` 决定模式：`mock`（固定响应） / `live`（已配置 key） / 否则**本地演示**：不调模型，走 `src/demo.ts`，只认内置和倍题句式（页数 1–999、倍数 2–20）和关键词「难/提高」「简单/基础」「换/场景」，其他输入抛错提示。
-- localStorage key = `math-` + `mock` | `true`(live) | `false`(演示)；只存 `{text, requests, result}`，图片不保存，只在提交时随请求发送。
-- 图片：粘贴/上传/拍照 → canvas 压成最长边 ≤2400 的 JPEG，`toDataURL` 超 5.8M 字符再降质；`image && !live` 时禁止提交（演示模式只能预览）。
+- 模式：`DEMO`（`import.meta.env.MODE === 'demo'`，仅 `pnpm demo`）→ 不请求 `/api`、不调模型，走 `src/demo.ts`（只认内置和倍题句式：页数 1–999、倍数 2–20，调整词「难/提高」「简单/基础」「换/场景」），默认填示例题、显示「载入示例」按钮，localStorage key `math-demo`。否则启动时 `GET /api/variant-tasks` 决定：`mock`（固定响应） / `live`（已配置 key） / 都不是则显示「未配置模型」且禁用生成。
+- localStorage key = `math-` + `demo`(pnpm demo) | `mock` | `true`(live) | `false`(未配置)；只存 `{text, requests, result}`，图片不保存，只在提交时随请求发送。
+- 图片：粘贴/上传/拍照 → canvas 压成最长边 ≤2400 的 JPEG，`toDataURL` 超 5.8M 字符再降质；DEMO 且有图片时禁止提交（演示模式只能预览），非 DEMO 未配置模型时生成按钮禁用。
 - 成功返回后，若 `analysis.question_text` 非空则用它替换输入框文本；识别 `complete` 时清空预览图。
 - `src/MathText.tsx` 用 KaTeX 渲染 `$...$` / `$$...$$`（`throwOnError: false`）。`src/types.ts` 对 `result` 用 `any`，字段以 schema 为准。样式在 `src/style.css`。
 
