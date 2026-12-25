@@ -75,7 +75,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### 前端 `src/`
 
 - 模式：`DEMO`（`import.meta.env.MODE === 'demo'`，仅 `pnpm demo`）→ 不请求 `/api`、不调模型，走 `src/demo.ts`（只认内置和倍题句式：页数 1–999、倍数 2–20，调整词「难/提高」「简单/基础」「换/场景」），默认填示例题、显示「载入示例」按钮，localStorage key `math-demo`。否则启动时 `GET /api/variant-tasks` 决定：`mock`（固定响应） / `live`（已配置 key） / 都不是则显示「未配置模型」且禁用生成。
-- localStorage key = `math-` + `demo`(pnpm demo) | `mock` | `true`(live) | `false`(未配置)；只存 `{text, requests, recognized?, result}`，图片不保存，只在提交时随请求发送。
+- localStorage：任务存 `math-<mode>`（`demo` | `mock` | `true` | `false`），内容 `{text, requests, recognized?, result}`；压缩后的原图（base64 data URL）单独存 `math-image-<mode>`，只在上传/清空/改文字时读写，超配额 try/catch 忽略（只保留本次页面预览）。图片仍只在提交时随请求发送。
 - 图片：粘贴/拖入/上传/拍照 → canvas 压成最长边 ≤2400 的 JPEG，`toDataURL` 超 5.8M 字符再降质；DEMO 且有图片时禁止提交（演示模式只能预览），非 DEMO 未配置模型时生成按钮禁用。
 - 成功返回后不改动输入框文本、不移除图片预览：识别 `complete` 时把 `analysis.question_text` 记到 `task.recognized`（存 localStorage），后续提交用 `text=recognized` 且不再传 `image`（避免重复识图）；用户编辑输入框或重新上传图片会重置它。
 - `src/MathText.tsx` 用 KaTeX 渲染 `$...$` / `$$...$$`（`throwOnError: false`）。`src/types.ts` 对 `result` 用 `any`，字段以 schema 为准。样式在 `src/style.css`。

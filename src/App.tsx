@@ -10,6 +10,9 @@ const DEMO = import.meta.env.MODE === 'demo'
 /** 初始任务状态（演示模式默认填入示例题，正常模式留空） */
 const init: TaskState = {text: DEMO ? sample : '', requests: [], result: null}
 
+/** 按当前模式生成 localStorage 键后缀：demo / mock / true(live) / false(未配置) */
+const modeKey = (mockMode: boolean, liveMode: boolean) => DEMO ? 'demo' : mockMode ? 'mock' : String(liveMode)
+
 function App() {
   const [stage, setStage] = useState('')
   const [reading, setReading] = useState(false)
@@ -69,8 +72,10 @@ function App() {
         } catch {/* 服务端未就绪时保持未配置状态 */}
       }
       setLive(l)
+      const key = modeKey(fixture, l)
       try {
-        setTask(JSON.parse(localStorage.getItem('math-' + (DEMO ? 'demo' : fixture ? 'mock' : l)) || 'null') || init)
+        setTask(JSON.parse(localStorage.getItem('math-' + key) || 'null') || init)
+        setImage(localStorage.getItem('math-image-' + key) || '')
       } catch {/* 本地保存损坏时回到初始状态 */}
     }
     start()
@@ -79,14 +84,24 @@ function App() {
   function save(v: TaskState) {
     setTask(v)
     try {
-      localStorage.setItem('math-' + (DEMO ? 'demo' : mock ? 'mock' : live), JSON.stringify(v))
+      localStorage.setItem('math-' + modeKey(mock, live), JSON.stringify(v))
     } catch {
       setMsg('浏览器无法保存任务。')
     }
   }
 
+  // 压缩后的原图（base64 data URL）单独存一个 key，避免输入文字时反复重写大字符串；超配额就只保留本次页面内预览
+  function storeImage(src: string) {
+    try {
+      const key = 'math-image-' + modeKey(mock, live)
+      if (src) localStorage.setItem(key, src)
+      else localStorage.removeItem(key)
+    } catch {/* 超出配额不提示，页面内预览不受影响 */}
+  }
+
   function reset(text = '') {
     setImage('')
+    storeImage('')
     setMsg('')
     setFeedback('')
     save({...init, text})
@@ -116,6 +131,7 @@ function App() {
       if (src.length > 5800000 || src.length < 100) throw Error()
       reset()
       setImage(src)
+      storeImage(src)
     } catch {
       setMsg('无法读取图片，请尝试上传 JPG、PNG 或截图。')
     } finally {
@@ -178,7 +194,10 @@ function App() {
             )}
             <textarea aria-label="原题" disabled={busy} placeholder="输入题目，或粘贴 / 拖入截图" value={task.text} onChange={e => {
               setMsg('')
-              if (task.result || task.recognized) setImage('') // 已生成过的任务改成新文字题时，旧图不再保留
+              if (task.result || task.recognized) {
+                setImage('') // 已生成过的任务改成新文字题时，旧图不再保留
+                storeImage('')
+              }
               save({...init, text: e.target.value})
             }}/>
             <div className="tools">
@@ -238,7 +257,7 @@ function App() {
           </article>
         </section>
         {busy && <div role="status">{stage}…</div>}
-        <footer>文字和结果保存在此浏览器中，原图不保存。请在使用前复核题目与答案。</footer>
+        <footer>文字、结果和压缩后的原图保存在此浏览器中，请在使用前复核题目与答案；共享电脑使用后请点「清空重来」。</footer>
       </main>
     </>
   )
