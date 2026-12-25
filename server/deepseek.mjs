@@ -36,7 +36,7 @@ export function isConfigured(env = process.env) {
   return !!modelConfig(env).key
 }
 
-/** 发一次 Chat Completions 请求，返回 choices[0].message.content 文本（要求是 JSON） */
+/** [模型调用] 发一次 Chat Completions 请求，返回 choices[0].message.content 文本（要求是 JSON） */
 export async function chat(messages, {image = false, env = process.env} = {}) {
   const cfg = modelConfig(env)
   if (!cfg.key) throw Error('模型请求失败：未配置 MODEL_KEY')

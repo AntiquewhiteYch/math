@@ -25,6 +25,7 @@ createServer(async (req, res) => {
     res.end(JSON.stringify(obj))
   }
   try {
+    // [接口入口] GET 查询当前模式（live / mock）；POST 提交生成或调整任务
     if (req.url === '/api/variant-tasks') {
       if (req.method === 'GET') return send({live, mock: process.env.LOCAL_FIXTURE === '1'})
       if (!live || req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json')) return send({error: '请先配置模型'})
@@ -46,6 +47,7 @@ createServer(async (req, res) => {
       ) return send({error: '请检查题目或调整要求长度'})
       stream = req.headers.accept === 'application/x-ndjson'
       if (stream) res.writeHead(200, {'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+      // [工作流入口] 校验通过后交给 run()；stream 模式下把阶段进度逐行推给前端
       return send(await run({text, image, requests}, undefined, stage => {
         if (stream) res.write(JSON.stringify({stage}) + '\n')
       }))

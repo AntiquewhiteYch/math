@@ -101,13 +101,14 @@ function App() {
     }
   }
 
-  // 生成变式题；r 为调整要求（换场景/提高难度/自定义）
+  // [工作流入口] 生成或调整都走这里；r 为调整要求（换场景/提高难度/自定义），会追加进 requests 并重跑全流程
   async function go(r = '') {
     if (reading || busy) return
     setBusy(true)
     setStage('正在提交')
     setMsg('')
     ;(document.activeElement as HTMLElement)?.blur()
+    // [要求累积] 教师要求按时间顺序累积，冲突以最新为准（由模型理解）
     const data = {...task, requests: r ? [...task.requests, r] : task.requests}
     try {
       const result = live ? await submit({text: task.text, image, requests: data.requests}, setStage) : demo(data)
