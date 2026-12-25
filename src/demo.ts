@@ -25,7 +25,11 @@ export function demo({text, requests}: TaskState) {
   const total = x * (1 + y)
   const diff = x * (y - 1)
   return {
-    analysis: {core_knowledge: ['和倍关系'], grade: '小学数学'},
+    analysis: {
+      core_knowledge: ['和倍关系'],
+      grade: '小学数学',
+      solution_approach: hard ? '先根据相差的份数和数量求出 1 份，再求总数。' : '把一份量看作 1 份，找出总份数，先求 1 份再求总数。'
+    },
     strategy: {
       target_difficulty: hard ? '提高' : '基础',
       reason: hard ? '把已知数量改为两者的差，先求一份量。' : '换到新的生活场景，仍需找出一份量和总份数。'

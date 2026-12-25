@@ -126,7 +126,7 @@ function App() {
     }
   }
 
-  const {analysis: a, strategy: s, question: q, notice} = task.result || {}
+  const {analysis: a, question: q, notice} = task.result || {}
 
   return (
     <>
@@ -172,16 +172,15 @@ function App() {
             </button>
             {busy && <progress aria-label={stage}/>}
             {msg && <p role="alert">{msg}</p>}
-            {a && <p>{a.grade}　{a.core_knowledge.join(' · ')}</p>}
-            {s && <aside>{s.reason}</aside>}
+            {a && <p><MathText s={`${a.grade ?? ''}　${a.core_knowledge.join(' · ')}`}/></p>}
+            {a?.solution_approach && <aside><b>原题解题思路</b><br/><MathText s={a.solution_approach}/></aside>}
             {task.requests.length > 0 && <p>调整记录　{task.requests.join(' / ')}</p>}
           </article>
           <article ref={resultBox}>
             <div>
               <b>02　变式题</b>
-              <small>{s?.target_difficulty}</small>
             </div>
-            {notice && <p role="alert">{notice}</p>}
+            {notice && <p role="alert"><MathText s={notice}/></p>}
             {q ? (
               <>
                 <h3><MathText s={q.question_text}/></h3>
