@@ -16,7 +16,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 命令都在项目根目录执行（Node 24+、pnpm 9）。服务端按相对路径读取 `.env`、`dist/`、`server/prompts`，必须从根目录启动。
 
-- `pnpm test`：`node --test server/`，20 个测试，不访问网络
+- `pnpm test`：`node --test server/`，22 个测试，不访问网络
 - 单文件：`node --test server/workflow.test.mjs`；按名称：`node --test --test-name-pattern "连续失败" server/`
 - `pnpm build`：Vite 构建前端到 `dist/`（服务端直接托管它）
 - `pnpm start`：启动 `server/server.mjs`，http://127.0.0.1:3000；`.env` 里有 `MODEL_KEY` 走真实模型，否则前端显示未配置模型并禁用生成（本地演示用 `pnpm demo`）
@@ -52,7 +52,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
    - `generate` 输入 `{analysis, requests, errors, strategy, previous, mode}`：只有第 1 轮且需要重选策略时 `mode='重新生成'`（`adjust` 时 `previous` 仅作参考）；其余轮次——修正轮、第 2 次失败后重选策略的第 3 轮、`fix_variant` 首轮——一律 `mode='修正'` 并带上一版 `previous`（即使第 3 轮重选了策略，也以上一版为基础按 errors 修正，避免丢掉接近正确的上一版、换一套数据重新踩坑）。
    - `errors` 逐轮累积未通过的校验结果，下游节点据此纠错。
    - 下一轮是否重跑 `strategy`（`redo`）：第 2 轮失败（`i===1`），或 `core_knowledge_consistency` / `variation_effectiveness` 未 pass；否则沿用策略只做修正。
-   - 第 3 轮仍 `warn` → 带提示放行；仍不通过 → 只返回 `{analysis, notice}`，不返回 `question`。
+   - 第 3 轮仍 `warn` → 带提示放行；3 轮都没 `pass` 但中间出现过 `warn` → 退回最近一次 `warn` 那版的 `strategy/question` + 提示「后续尝试未通过，已回退到第 N 轮结果…」，emit `fallback {reason:'use_warn', round, errors}`；3 轮全是 `block` → 拦截，只返回 `{analysis, notice}`，不返回 `question`（emit `fallback {reason:'max_rounds', errors}`）。
 4. **decision(v)**（后端业务规则，比模型的 `display_decision` 更严）：
    - `block`：关键三项 `mathematical_correctness` / `core_knowledge_consistency` / `question_completeness` 任一非 pass 或 severity 非 none；或任一 `critical`；或 `failure_type` ∈ {`mathematical_error`, `core_knowledge_deviation`, `incomplete_or_ambiguous`}。
    - `pass`：五项全 `pass`+`none`，且 `overall_result=pass`、`display_decision=display`、`failure_type=none`。
@@ -75,7 +75,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### 服务端 `server/server.mjs`
 
 - 只监听 `127.0.0.1:${PORT:-3000}`（`PORT` 环境变量可改，用于避开已占用的端口）。`GET /api/variant-tasks` 返回 `{live, mock}`（`mock` = `LOCAL_FIXTURE==='1'`，由 `server/local.mjs` 设置）。非 live 的 POST 返回 `{error:'请先配置模型'}`。
-- 过程日志：每次 POST 生成一个 `runId`，把全过程事件追加到 `logs/runs.jsonl`（JSONL，一行一个事件 `{ts, runId, seq, type, ...}`，`logs/` 已 gitignore，仅在服务端，不返回前端）。事件类型：`run:start`（输入 text/requests、图片只记 chars/mime，复用分析时带 `reusedAnalysis: true`，有反馈类型时带 `feedbackKind`）、`stage`（推给前端的进度文案）、`analysis:reused`（复用了哪份原题分析，含 `output`）、`intent`（意图路由结果 `intent`、`source`、`reason`，模型分类与最终路由不一致时带 `classified`；整理后的有效要求与原始不同时带 `effective`）、`round:start`（round 从 1 起、redo）、`node:start` / `node:end`（node、round、attempt 1-2、输入、输出、耗时 ms、`ok`、`schemaErrors` 或 `error`，原始返回不是合法 JSON 时额外带 `raw`；调用抛错和 Schema 不通过都会各记一条 `node:end`）、`decision`（round、status、完整校验输出）、`retry`（nextRound、redo、errors 数）、`stop`（识别不完整）、`fallback`（3 轮兜底）、`run:end`（总耗时 + 最终结果）、`run:error`（异常）、`request:error`（HTTP 层原始异常 + stack，前端看不到的细节在这里）。按 `runId` 过滤即可还原一次完整请求（含每一轮、每次重试）。
+- 过程日志：每次 POST 生成一个 `runId`，把全过程事件追加到 `logs/runs.jsonl`（JSONL，一行一个事件 `{ts, runId, seq, type, ...}`，`logs/` 已 gitignore，仅在服务端，不返回前端）。事件类型：`run:start`（输入 text/requests、图片只记 chars/mime，复用分析时带 `reusedAnalysis: true`，有反馈类型时带 `feedbackKind`）、`stage`（推给前端的进度文案）、`analysis:reused`（复用了哪份原题分析，含 `output`）、`intent`（意图路由结果 `intent`、`source`、`reason`，模型分类与最终路由不一致时带 `classified`；整理后的有效要求与原始不同时带 `effective`）、`round:start`（round 从 1 起、redo）、`node:start` / `node:end`（node、round、attempt 1-2、输入、输出、耗时 ms、`ok`、`schemaErrors` 或 `error`，原始返回不是合法 JSON 时额外带 `raw`；调用抛错和 Schema 不通过都会各记一条 `node:end`）、`decision`（round、status、完整校验输出）、`retry`（nextRound、redo、errors 数）、`stop`（识别不完整）、`fallback`（3 轮兜底：`reason:'use_warn'` 退回最近一次 warn 结果，带 `round`；`reason:'max_rounds'` 拦截）、`run:end`（总耗时 + 最终结果）、`run:error`（异常）、`request:error`（HTTP 层原始异常 + stack，前端看不到的细节在这里）。按 `runId` 过滤即可还原一次完整请求（含每一轮、每次重试）。
 - POST 校验：Content-Type 为 JSON；请求体 ≤ 6,500,000 字符（超了 `throw '图片过大'`）；`text` ≤ 20000 且 text/image 至少有一个；`image` 必须匹配 `data:image/(png|jpeg|webp);base64,...`；`requests` ≤ 50 条且每条 ≤ 2000 字符；可选 `analysis` 与 `previous`（前端带回的已有分析/上一版结果，只接受普通对象，具体是否可用由 `workflow.mjs` 按对应 Schema 校验，不合法回退）；可选 `feedbackKind`（只认 `preset` / `free`）。
 - 其余路径只放行 `/`、`/index.html`、`/assets/*`，从 `dist/` 读取。
 - 注意：catch 里**只有 message 含“节点”的错误会原样返回**，其他异常（包括上面校验 throw 的中文提示）都变成「请求失败，请检查输入和图片大小。」；错误响应 HTTP 仍是 200，前端靠 `result.error` 识别。

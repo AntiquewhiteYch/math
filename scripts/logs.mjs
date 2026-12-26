@@ -72,7 +72,8 @@ function outcomeOf(list) {
   const err = list.find(e => e.type === 'run:error') || list.find(e => e.type === 'request:error')
   if (err) return {icon: '✗', text: '异常：' + err.error}
   if (!list.some(e => e.type === 'run:end')) return {icon: '…', text: '未结束'}
-  if (list.some(e => e.type === 'fallback')) return {icon: '✗', text: '拦截'}
+  const fb = list.find(e => e.type === 'fallback')
+  if (fb && fb.reason !== 'use_warn') return {icon: '✗', text: '拦截'}
   if (list.some(e => e.type === 'stop' && e.reason === 'fix_original')) return {icon: '■', text: '提示·纠正原题'}
   if (list.some(e => e.type === 'stop' && e.reason === 'unclear')) return {icon: '■', text: '待澄清'}
   if (list.some(e => e.type === 'stop')) return {icon: '■', text: '停止·识别不完整'}
@@ -214,6 +215,8 @@ function printSummary(list) {
   if (list.some(e => e.type === 'stop' && e.reason !== 'fix_original' && e.reason !== 'unclear')) console.log('■ 停止：原题识别不完整，未进入策略/生成\n')
   if (list.some(e => e.type === 'stop' && e.reason === 'unclear')) console.log('■ 待澄清：没理解调整要求，已请教师补充说明（未进入策略/生成）\n')
   if (list.some(e => e.type === 'stop' && e.reason === 'fix_original')) console.log('■ 提示：原题识别有误，已请教师修改原题输入框（未进入策略/生成）\n')
+  const fb = list.find(e => e.type === 'fallback')
+  if (fb?.reason === 'use_warn') console.log(`■ 回退：后续尝试未通过，返回第 ${fb.round} 轮的 warn 结果，带提示展示\n`)
   const err = list.find(e => e.type === 'run:error') || list.find(e => e.type === 'request:error')
   if (err) console.log(`✗ 异常：${err.error}\n`)
   if (end?.result?.notice) console.log('提示：' + end.result.notice)
@@ -317,7 +320,7 @@ function printDetail(list) {
     } else if (e.type === 'stop') {
       console.log(`\n■ ${red('停止')}：${e.reason === 'fix_original' ? '教师指出原题有误 → 提示修改原题输入框，不进入策略/生成' : e.reason === 'unclear' ? '调整要求不明确 → 提示教师补充说明，不进入策略/生成' : '原题识别不完整，不进入策略/生成'}`)
     } else if (e.type === 'fallback') {
-      console.log(`\n■ ${red('兜底')}：3 轮仍未通过，拦截题目（累计错误 ${e.errors} 条）`)
+      console.log(`\n■ ${red('兜底')}：${e.reason === 'use_warn' ? `3 轮未完全通过，退回第 ${e.round} 轮的 warn 结果（带提示展示）` : '3 轮仍未通过，拦截题目'}（累计错误 ${e.errors} 条）`)
     } else if (e.type === 'run:end') {
       const r = e.result || {}
       console.log(`\nrun 结束  ${(e.ms / 1000).toFixed(1)}s  ${out.icon} ${out.text}`)

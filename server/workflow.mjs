@@ -12,7 +12,7 @@
  * [节点3]  变式题生成（重新生成 / 带上一版题目修正）
  * [节点4]  独立质量校验
  * [回退]   未通过时累积错误，决定下一轮只修正还是重选策略
- * [兜底]   3 轮仍未通过：拦截题目，只返回分析与提示
+ * [兜底]   3 轮都没 pass：中间有过 warn 就退回最近一次 warn 那版（带提示展示）；全是 block 才拦截
  */
 import Ajv from 'ajv/dist/2020.js'
 import {readFileSync} from 'node:fs'
@@ -182,6 +182,7 @@ export async function run({text, image, requests = [], analysis: prior, feedback
       question = prevQuestion
     }
     // [循环] 生成 → 校验，最多 3 轮；redo=true 表示下一轮要重新选策略
+    let warnFallback = null // 最近一次 warn 的结果：3 轮都没 pass 时退回它（带提示展示），不整单拦截
     for (let i = 0; i < 3; i++) {
       const round = i + 1
       emit('round:start', {round, redo})
@@ -193,6 +194,8 @@ export async function run({text, image, requests = [], analysis: prior, feedback
       const v = await ask('validate', {...context, strategy, question}, undefined, round)
       const status = decision(v)
       emit('decision', {round, status, validation: v})
+      // [回退] 记录最近一次 warn 结果：3 轮都没 pass 时退回它（带提示展示），不整单拦截
+      if (status == 'warn') warnFallback = {round, strategy, question, summary: v.summary}
       // [决策] pass 立即返回；第 3 轮仍为 warn 则带复核提示放行
       if (status == 'pass' || (i === 2 && status == 'warn')) {
         return finish({analysis, strategy, question, notice: status == 'warn' ? '请复核变式或难度。' + v.summary : ''})
@@ -203,7 +206,12 @@ export async function run({text, image, requests = [], analysis: prior, feedback
       redo = i === 1 || v.checks.core_knowledge_consistency.status != 'pass' || v.checks.variation_effectiveness.status != 'pass'
       if (i < 2) emit('retry', {round, nextRound: round + 1, redo, errors: context.errors.length})
     }
-    // [兜底] 3 轮仍未通过：拦截题目，不返回 question，只提示教师调整要求后重试
+    // [兜底] 3 轮都没 pass：中间有过 warn 就退回最近一次 warn 那版（带提示展示）
+    if (warnFallback) {
+      emit('fallback', {reason: 'use_warn', round: warnFallback.round, errors: context.errors.length})
+      return finish({analysis, strategy: warnFallback.strategy, question: warnFallback.question, notice: `后续尝试未通过，已回退到第 ${warnFallback.round} 轮结果，请复核变式或难度。` + warnFallback.summary})
+    }
+    // [兜底] 3 轮全是 block：拦截题目，不返回 question，只提示教师调整要求后重试
     emit('fallback', {reason: 'max_rounds', errors: context.errors.length})
     return finish({analysis, notice: '关键检查未通过，已拦截题目。请调整要求后重试。'})
   } catch (e) {

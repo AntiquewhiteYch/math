@@ -226,6 +226,45 @@ test('第 2 次失败重选策略后，第 3 轮仍以修正上一版为主（mo
   assert.equal(output.question.question_text, '2x+3=4')
 })
 
+test('3 轮都没 pass 但出现过 warn：退回最近一次 warn 结果，不拦截', async () => {
+  const events = []
+  let generated = 0
+  const warnV = (key, failureType, summary) => {
+    const v = passValidation()
+    Object.assign(v.checks[key], {status: 'warning', severity: 'minor', issue: summary, suggestion: ''})
+    Object.assign(v, {overall_result: 'warning', display_decision: 'display_with_warning', failure_type: failureType, summary})
+    return v
+  }
+  const output = await run({text: '2x=4', analysis}, async n => {
+    if (n == 'strategy') return strategy
+    if (n == 'generate') return {...generate, question_text: '2x+' + ++generated + '=4'}
+    if (generated == 1) return warnV('variation_effectiveness', 'variation_insufficient', '变式偏浅')
+    if (generated == 2) return warnV('difficulty_alignment', 'difficulty_mismatch', '难度略高')
+    return warnV('question_completeness', 'incomplete_or_ambiguous', '冗余条件') // 关键项 warning/minor → block
+  }, () => {}, e => events.push(e))
+  assert.deepEqual(events.filter(e => e.type == 'decision').map(e => e.status), ['warn', 'warn', 'block'])
+  assert.equal(output.question.question_text, '2x+2=4') // 退回第 2 轮（最近一次 warn）的结果
+  assert.match(output.notice, /回退到第 2 轮/)
+  const fb = events.find(e => e.type == 'fallback')
+  assert.equal(fb.reason, 'use_warn')
+  assert.equal(fb.round, 2)
+})
+
+test('3 轮全是 block 时仍然拦截', async () => {
+  const events = []
+  const output = await run({text: '2x=4', analysis}, async n => {
+    if (n == 'strategy') return strategy
+    if (n == 'generate') return generate
+    const v = passValidation()
+    Object.assign(v.checks.mathematical_correctness, {status: 'fail', severity: 'critical', issue: '答案错误', suggestion: ''})
+    Object.assign(v, {overall_result: 'fail', display_decision: 'do_not_display', failure_type: 'mathematical_error'})
+    return v
+  }, () => {}, e => events.push(e))
+  assert.equal(output.question, undefined)
+  assert.match(output.notice, /拦截/)
+  assert.equal(events.find(e => e.type == 'fallback').reason, 'max_rounds')
+})
+
 test('fix_original：带教师反馈重新分析原题后继续生成', async () => {
   const called = [], events = []
   const seen = {}
