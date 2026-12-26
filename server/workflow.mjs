@@ -5,7 +5,7 @@
  * [决策]   decision()：校验结果 → pass / warn / block 三档；关键项含数学正确性、核心考点、题型、关键考查能力、题目完整性
  * [重试]   ask()：单节点 Schema 不通过或调用异常，最多再试 1 次
  * [复用]   调整时前端带回已有 analysis，校验通过则跳过 analyze 调用
- * [节点1]  原题识别与分析（唯一接收图片的节点）
+ * [节点1]  原题识别与分析（唯一接收图片的节点）；识别不完整或多道独立题目（multiple）时停止，多题提示裁剪成单题或只输入其中一道题
  * [意图]   调用 intent 节点：自由输入时判断意图（adjust / fix_variant / fix_original / unclear）+ 整理有效要求 effective_requests；没有自由输入但要求 ≥2 条时只整理要求；失败兜底 adjust / 原始请求；fix_original 带反馈重新分析原题再生成；unclear 提示澄清不生成
  * [循环]   策略 → 生成 → 校验，最多 3 轮
  * [节点2]  变式策略决策（仅 redo 时重跑；fix_variant 第一轮沿用上一版策略）
@@ -34,6 +34,7 @@ const STAGE_LABELS = {
   validate: '独立校验',
   intent: '理解调整要求'
 }
+const MULTI_QUESTION_NOTICE = '检测到多道独立题目，请裁剪成一道题后重新上传，或在输入框中只输入其中一道题（同一道题的多个小问可以一起保留）。'
 
 /** [单节点] 调用模型执行一个节点：拼系统提示（Prompt + Schema）→ 等模型返回 → 解析 JSON */
 export async function provider(n, data, image) {
@@ -121,6 +122,11 @@ export async function run({text, image, requests = [], analysis: prior, feedback
       emit('analysis:reused', {output: analysis})
     } else {
       analysis = await ask('analyze', {text}, image)
+      // [节点1] 明显是多道独立题目：不合并分析，请教师裁剪成单题或只输入其中一道题
+      if (analysis.recognition_status === 'multiple') {
+        emit('stop', {reason: 'multiple_questions', analysis})
+        return finish({analysis, notice: MULTI_QUESTION_NOTICE})
+      }
       // [节点1] 识别不完整 / 没有题目 / 没有核心考点 → 直接停止，要求教师修正原题
       if (analysis.recognition_status != 'complete' || !analysis.question_text.trim() || !analysis.core_knowledge.length) {
         emit('stop', {reason: 'recognition_incomplete', analysis})
@@ -164,6 +170,10 @@ export async function run({text, image, requests = [], analysis: prior, feedback
     // [意图] 指出原题有误：带上教师反馈重新分析原题（不沿用旧分析），校验完整后再按新分析重新选策略、生成、校验
     if (intent === 'fix_original') {
       analysis = await ask('analyze', {text, feedback: requests[requests.length - 1], previous: analysis}, image)
+      if (analysis.recognition_status === 'multiple') {
+        emit('stop', {reason: 'multiple_questions', analysis})
+        return finish({analysis, notice: MULTI_QUESTION_NOTICE})
+      }
       if (analysis.recognition_status != 'complete' || !analysis.question_text.trim() || !analysis.core_knowledge.length) {
         emit('stop', {reason: 'recognition_incomplete', analysis})
         return finish({analysis, notice: '请修正原题后再提交。' + analysis.uncertainties.join(' ')})

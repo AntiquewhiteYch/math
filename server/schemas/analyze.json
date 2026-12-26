@@ -9,9 +9,10 @@
       "enum": [
         "complete",
         "partial",
-        "unreadable"
+        "unreadable",
+        "multiple"
       ],
-      "description": "题目识别状态"
+      "description": "题目识别状态：complete 完整单题；partial 识别不完整；unreadable 无法识别题目；multiple 输入中明显包含多道独立题目（同一道题的多个小问不算）"
     },
     "question_text": {
       "type": "string",

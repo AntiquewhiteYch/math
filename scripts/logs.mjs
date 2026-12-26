@@ -78,6 +78,7 @@ function outcomeOf(list) {
   if (fb && fb.reason !== 'use_warn') return {icon: '✗', text: '拦截'}
   if (list.some(e => e.type === 'stop' && e.reason === 'fix_original')) return {icon: '■', text: '提示·纠正原题'}
   if (list.some(e => e.type === 'stop' && e.reason === 'unclear')) return {icon: '■', text: '待澄清'}
+  if (list.some(e => e.type === 'stop' && e.reason === 'multiple_questions')) return {icon: '■', text: '提示·多道题'}
   if (list.some(e => e.type === 'stop')) return {icon: '■', text: '停止·识别不完整'}
   const result = list.find(e => e.type === 'run:end').result
   return result?.notice ? {icon: '⚠', text: '带提示通过'} : {icon: '✓', text: '通过'}
@@ -214,7 +215,8 @@ function printSummary(list) {
   if (ie) console.log('意图：' + fmtIntent(ie))
   console.log()
   if (rounds.length) rounds.forEach((r, i) => printRoundSummary(r, rounds[i - 1]))
-  if (list.some(e => e.type === 'stop' && e.reason !== 'fix_original' && e.reason !== 'unclear')) console.log('■ 停止：原题识别不完整，未进入策略/生成\n')
+  if (list.some(e => e.type === 'stop' && e.reason === 'multiple_questions')) console.log('■ 提示：检测到多道独立题目，已请老师裁剪成单题或只输入其中一道题（未进入策略/生成）\n')
+  if (list.some(e => e.type === 'stop' && !['fix_original', 'unclear', 'multiple_questions'].includes(e.reason))) console.log('■ 停止：原题识别不完整，未进入策略/生成\n')
   if (list.some(e => e.type === 'stop' && e.reason === 'unclear')) console.log('■ 待澄清：没理解调整要求，已请教师补充说明（未进入策略/生成）\n')
   if (list.some(e => e.type === 'stop' && e.reason === 'fix_original')) console.log('■ 提示：原题识别有误，已请教师修改原题输入框（未进入策略/生成）\n')
   const fb = list.find(e => e.type === 'fallback')
@@ -320,7 +322,12 @@ function printDetail(list) {
     } else if (e.type === 'retry') {
       console.log(`→ 进入第 ${e.nextRound} 轮（${e.redo ? '重选策略' : '沿用策略修正'}），累计错误 ${e.errors} 条`)
     } else if (e.type === 'stop') {
-      console.log(`\n■ ${red('停止')}：${e.reason === 'fix_original' ? '教师指出原题有误 → 提示修改原题输入框，不进入策略/生成' : e.reason === 'unclear' ? '调整要求不明确 → 提示教师补充说明，不进入策略/生成' : '原题识别不完整，不进入策略/生成'}`)
+      const msg = {
+        fix_original: '教师指出原题有误 → 提示修改原题输入框，不进入策略/生成',
+        unclear: '调整要求不明确 → 提示教师补充说明，不进入策略/生成',
+        multiple_questions: '检测到多道独立题目 → 提示裁剪成单题或只输入其中一道题，不进入策略/生成'
+      }[e.reason] || '原题识别不完整，不进入策略/生成'
+      console.log(`\n■ ${red('停止')}：${msg}`)
     } else if (e.type === 'fallback') {
       console.log(`\n■ ${red('兜底')}：${e.reason === 'use_warn' ? `3 轮未完全通过，退回第 ${e.round} 轮的 warn 结果（带提示展示）` : '3 轮仍未通过，拦截题目'}（累计错误 ${e.errors} 条）`)
     } else if (e.type === 'run:end') {

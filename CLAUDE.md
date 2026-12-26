@@ -16,7 +16,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 命令都在项目根目录执行（Node 24+、pnpm 9）。服务端按相对路径读取 `.env`、`dist/`、`server/prompts`，必须从根目录启动。
 
-- `pnpm test`：`node --test server/`，25 个测试，不访问网络
+- `pnpm test`：`node --test server/`，27 个测试，不访问网络
 - 单文件：`node --test server/workflow.test.mjs`；按名称：`node --test --test-name-pattern "连续失败" server/`
 - `pnpm build`：Vite 构建前端到 `dist/`（服务端直接托管它）
 - `pnpm start`：启动 `server/server.mjs`，http://127.0.0.1:3000；`.env` 里有 `MODEL_KEY` 走真实模型，否则前端显示未配置模型并禁用生成（本地演示用 `pnpm demo`）
@@ -47,7 +47,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `workflow.mjs` 关键行为：
 
 1. **ask()**：单节点 Schema 不通过或调用异常，最多再试 1 次（共 2 次）；仍失败抛 `"<节点> 节点异常…"`。
-2. **节点 1 analyze**：唯一接收图片的节点（走 `VISION_MODEL`）；后续节点只吃识别出的文本。`run()` 若收到前端带回的有效 `analysis`（通过 analyze Schema 校验，且 `recognition_status=complete`、题干非空、`core_knowledge` 非空）→ 直接复用并 emit `analysis:reused`，不调用模型；不合法/未传则调用 analyze，若 `recognition_status != 'complete'`、题干为空或无 `core_knowledge` → 立即返回 `{analysis, notice}`。
+2. **节点 1 analyze**：唯一接收图片的节点（走 `VISION_MODEL`）；后续节点只吃识别出的文本。`run()` 若收到前端带回的有效 `analysis`（通过 analyze Schema 校验，且 `recognition_status=complete`、题干非空、`core_knowledge` 非空）→ 直接复用并 emit `analysis:reused`，不调用模型；不合法/未传则调用 analyze：若 `recognition_status='multiple'`（明显是多道独立题目，同一道题的多个小问仍算一道题）→ emit `stop {reason:'multiple_questions'}` 并返回 `{analysis, notice}` 提示裁剪成单题或只在输入框输入其中一道题，不进入后续节点；否则若 `recognition_status != 'complete'`、题干为空或无 `core_knowledge` → 立即返回 `{analysis, notice}`。
 3. **循环**：`strategy → generate → validate` 最多 3 轮（i = 0,1,2）。
    - `generate` 输入 `{analysis, requests, errors, strategy, previous, mode}`：只有第 1 轮且需要重选策略时 `mode='重新生成'`（`adjust` 时 `previous` 仅作参考）；其余轮次——修正轮、第 2 次失败后重选策略的第 3 轮、`fix_variant` 首轮——一律 `mode='修正'` 并带上一版 `previous`（即使第 3 轮重选了策略，也以上一版为基础按 errors 修正，避免丢掉接近正确的上一版、换一套数据重新踩坑）。
    - `errors` 逐轮累积未通过的校验结果，下游节点据此纠错。
@@ -62,7 +62,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
    - `adjust` → 复用 analysis，`strategy → generate → validate`（原路径）
    - `unclear` → 不自动生成：返回提示请教师补充说明（保留上一版 `strategy/question`），结果带 `clarify: true`，emit `stop {reason:'unclear'}`；前端据此不把这条反馈记入 `requests`、保留反馈输入框文字方便改写
    - `fix_variant`（需 `previous.strategy` / `previous.question` 均通过对应 Schema）→ 跳过 strategy，第一轮 `redo=false`：沿用上一版策略、把上一版题目作为 `previous`、`mode='修正'` 生成并校验；失败后的轮次沿用原回退逻辑
-   - `fix_original` → 不沿用旧分析：带上最新反馈重新调用 `analyze`（输入 `{text, feedback: 最新反馈, previous: 旧分析}` + 随请求发送的原图，分析 Prompt 的 `feedback`/`previous` 约定见 `analyze.md`），校验完整后按新分析重新 `strategy → generate → validate`（`redo=true`，不沿用上一版策略/题目）；重析后识别不完整则走原有 `recognition_incomplete` 停止分支
+   - `fix_original` → 不沿用旧分析：带上最新反馈重新调用 `analyze`（输入 `{text, feedback: 最新反馈, previous: 旧分析}` + 随请求发送的原图，分析 Prompt 的 `feedback`/`previous` 约定见 `analyze.md`），校验完整后按新分析重新 `strategy → generate → validate`（`redo=true`，不沿用上一版策略/题目）；重析后若为 `multiple` 同样按 `multiple_questions` 停止；识别不完整则走原有 `recognition_incomplete` 停止分支
    - `intent` 节点调用失败、`fix_variant` 但缺有效 `previous` → 一律兜底按 `adjust` 处理（不会让请求失败）
 7. **onEvent**：`run(input, call, progress, onEvent)` 第 4 个可选参数，默认为空函数；在所有关键位置 emit 结构化事件（见「过程日志」），测试也用它验证流程。
 

@@ -28,7 +28,9 @@
 5. 如果图片模糊、公式无法识别或题目不完整，应在 uncertainties 中说明，并正确设置 recognition_status。
 6. 对图形题，只描述能够可靠识别的图形信息；不能确认的条件不得自行推断。
 7. 如果无法识别出可供分析的题目，recognition_status 返回 unreadable。
-8. 无法可靠求出原题答案或完整解析时，对应字段返回 null，并在 uncertainties 中说明原因；不得编造，也不要用模糊表述掩盖不确定。
+8. 如果输入（文字或图片）明显包含多道相互独立的题目（如分别编号的多道完整题目、彼此没有共同题干的多个题目），不要把多道题当成同一道题分析：recognition_status 返回 "multiple"，question_text 返回空字符串，subject 返回空字符串或学科名称，question_type、solution_approach、difficulty、original_answer、original_explanation 返回 null，core_knowledge 和 auxiliary_knowledge 返回空数组，并在 uncertainties 中简要说明检测到多道独立题目（如数量或题号）。
+9. 同一道题的多个小问（共用题干或材料、带 (1)(2)(3) 等连续设问）仍算一道题，按正常流程分析，不要返回 "multiple"。只有明显是多道独立题目时才返回 "multiple"；拿不准时按单题分析，并在 uncertainties 中说明，不要误拦。
+10. 无法可靠求出原题答案或完整解析时，对应字段返回 null，并在 uncertainties 中说明原因；不得编造，也不要用模糊表述掩盖不确定。
 
 # Output
 严格按照指定 JSON Schema 返回结果，不输出额外解释性文本。

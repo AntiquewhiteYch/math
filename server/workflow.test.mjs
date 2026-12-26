@@ -26,6 +26,35 @@ test('无法识别时暂停', async () => {
   assert.ok((await run({}, async () => ({...analysis, recognition_status: 'unreadable'}))).notice)
 })
 
+const multipleAnalysis = {...analysis, recognition_status: 'multiple', question_text: '', question_type: null, core_knowledge: [], auxiliary_knowledge: [], solution_approach: null, original_answer: null, difficulty: null, original_explanation: null, uncertainties: ['检测到多道独立题目']}
+
+test('明显是多道独立题目时停止，提示裁剪或只输入一道题', async () => {
+  const called = [], events = []
+  const output = await run({text: '1. 解方程 2x=4\n2. 计算 3+5'}, async n => {
+    called.push(n)
+    return multipleAnalysis
+  }, () => {}, e => events.push(e))
+  assert.deepEqual(called, ['analyze']) // 不进入策略/生成/校验
+  assert.equal(output.question, undefined)
+  assert.match(output.notice, /裁剪/)
+  assert.match(output.notice, /输入框/)
+  assert.ok(events.some(e => e.type == 'stop' && e.reason == 'multiple_questions'))
+})
+
+test('fix_original 重新分析发现多道题时同样停止', async () => {
+  const called = [], events = []
+  const output = await run({text: '2x=4', requests: ['你识别错了'], analysis, feedbackKind: 'free', previous: {strategy, question: generate}}, async n => {
+    called.push(n)
+    if (n == 'intent') return {intent: 'fix_original', reason: '指出原题有误', effective_requests: []}
+    if (n == 'analyze') return multipleAnalysis
+    throw Error('不应继续调用 ' + n)
+  }, () => {}, e => events.push(e))
+  assert.deepEqual(called, ['intent', 'analyze'])
+  assert.equal(output.question, undefined)
+  assert.match(output.notice, /裁剪/)
+  assert.ok(events.some(e => e.type == 'stop' && e.reason == 'multiple_questions'))
+})
+
 const passValidation = () => ({checks: passChecks(), overall_result: 'pass', display_decision: 'display', failure_type: 'none', summary: ''})
 
 test('传入有效 analysis 时复用并跳过 analyze 调用', async () => {
