@@ -1,12 +1,14 @@
 /**
  * 工作流关键位置索引（在文件内搜索方括号标记即可跳转）
- * [加载]   四个节点的 Prompt / Schema / Ajv 校验器
+ * [加载]   四个节点 + 意图识别（intent）的 Prompt / Schema / Ajv 校验器
  * [单节点] provider()：一次模型调用 = 执行一个节点的全部工作
  * [决策]   decision()：校验结果 → pass / warn / block 三档
  * [重试]   ask()：单节点 Schema 不通过或调用异常，最多再试 1 次
+ * [复用]   调整时前端带回已有 analysis，校验通过则跳过 analyze 调用
  * [节点1]  原题识别与分析（唯一接收图片的节点）
+ * [意图]   调用 intent 节点：自由输入时判断意图（adjust / fix_variant / fix_original / unclear）+ 整理有效要求 effective_requests；没有自由输入但要求 ≥2 条时只整理要求；失败兜底 adjust / 原始请求；fix_original 带反馈重新分析原题再生成；unclear 提示澄清不生成
  * [循环]   策略 → 生成 → 校验，最多 3 轮
- * [节点2]  变式策略决策（仅 redo 时重跑）
+ * [节点2]  变式策略决策（仅 redo 时重跑；fix_variant 第一轮沿用上一版策略）
  * [节点3]  变式题生成（重新生成 / 带上一版题目修正）
  * [节点4]  独立质量校验
  * [回退]   未通过时累积错误，决定下一轮只修正还是重选策略
@@ -16,11 +18,11 @@ import Ajv from 'ajv/dist/2020.js'
 import {readFileSync} from 'node:fs'
 import {chat} from './deepseek.mjs'
 
-// [加载] 四个节点各一套 Prompt + JSON Schema；Ajv 用来校验模型输出结构
+// [加载] 四个节点 + 意图识别（intent）各一套 Prompt + JSON Schema；Ajv 用来校验模型输出结构
 const ajv = new Ajv()
 const read = f => readFileSync(f, 'utf8')
 const nodes = {}
-for (const n of ['analyze', 'strategy', 'generate', 'validate']) {
+for (const n of ['analyze', 'strategy', 'generate', 'validate', 'intent']) {
   const schema = JSON.parse(read('server/schemas/' + n + '.json'))
   nodes[n] = {schema, check: ajv.compile(schema), prompt: read('server/prompts/' + n + '.md')}
 }
@@ -29,7 +31,8 @@ const STAGE_LABELS = {
   analyze: '识别与分析原题',
   strategy: '选择变式策略',
   generate: '生成变式题',
-  validate: '独立校验'
+  validate: '独立校验',
+  intent: '理解调整要求'
 }
 
 /** [单节点] 调用模型执行一个节点：拼系统提示（Prompt + Schema）→ 等模型返回 → 解析 JSON */
@@ -65,20 +68,27 @@ export function decision(v) {
 }
 
 /** 完整流程：分析 → 策略 → 生成 → 校验，最多 3 轮。onEvent 记录全过程事件（每节点尝试、每轮决策、重试/回退、异常），默认不记录。
- *  传入有效 analysis（前端带回的已有原题分析）时跳过 analyze 调用直接复用，其余流程不变 */
-export async function run({text, image, requests = [], analysis: prior}, call = provider, progress = () => {}, onEvent = () => {}) {
+ *  传入有效 analysis（前端带回的已有原题分析）时跳过 analyze 调用直接复用；intent 节点整理有效要求，feedbackKind=free 时判断意图并路由。
+ *  previous（{strategy, question}）是上一版变式题的结果：fix_variant 复用策略和题目，adjust 第一轮作为参考传入 generate，intent 也用它做上下文。 */
+export async function run({text, image, requests = [], analysis: prior, feedbackKind, previous}, call = provider, progress = () => {}, onEvent = () => {}) {
   const emit = (type, data = {}) => {
     try { onEvent({type, ...data}) } catch {}
   }
   const started = Date.now()
+  // intent 节点整理后的有效要求（去掉互相矛盾的旧要求）；未调用或失败时保持原始 requests。随结果返回前端存回
+  let effectiveRequests = requests
   const imgMeta = img => img ? {chars: img.length, mime: (img.match(/^data:(image\/[\w+.-]+);/) || [])[1] || ''} : null
   const finish = result => {
-    emit('run:end', {ms: Date.now() - started, result})
-    return result
+    const out = {...result, requests: effectiveRequests}
+    emit('run:end', {ms: Date.now() - started, result: out})
+    return out
   }
   // 复用条件：通过 analyze Schema 校验，且识别完整、有题干、有核心考点；不合法就回退到重新分析
   const reuse = prior && nodes.analyze.check(prior) && prior.recognition_status == 'complete' && prior.question_text.trim() && prior.core_knowledge.length ? prior : null
-  emit('run:start', {input: {text, requests, image: imgMeta(image), ...(reuse ? {reusedAnalysis: true} : {})}})
+  // 上一版结果：同样按 Schema 校验，不合法就不用于 fix_variant
+  const prevStrategy = previous?.strategy && nodes.strategy.check(previous.strategy) ? previous.strategy : null
+  const prevQuestion = previous?.question && nodes.generate.check(previous.question) ? previous.question : null
+  emit('run:start', {input: {text, requests, image: imgMeta(image), ...(reuse ? {reusedAnalysis: true} : {}), ...(feedbackKind ? {feedbackKind} : {})}})
   try {
     // [重试] 单节点调用：Schema 不通过或调用异常时最多重试一次（共 2 次机会），仍失败则抛错
     async function ask(n, d, img, round = null) {
@@ -117,17 +127,68 @@ export async function run({text, image, requests = [], analysis: prior}, call = 
         return finish({analysis, notice: '请修正原题后再提交。' + analysis.uncertainties.join(' ')})
       }
     }
-    // 后续三个节点共享的上下文：原题分析 + 教师累计要求 + 本轮内纠错记录（校验失败结果）
-    const context = {analysis, requests, errors: []}
+    // [意图] 自由输入时调用 intent 节点判断意图并整理有效要求；没有自由输入但要求 ≥2 条时也调用，只整理要求（不判意图）；仅 1 条时直接使用
+    let intent = 'adjust', intentSource = requests.length ? (feedbackKind === 'preset' ? 'preset' : 'default') : 'none', classified = null, intentReason = ''
+    const classify = requests.length > 0 && feedbackKind === 'free'
+    if (classify || requests.length >= 2) {
+      if (classify) intentSource = 'model'
+      try {
+        const r = await ask('intent', {
+          latest: classify ? requests[requests.length - 1] : null,
+          requests,
+          original: analysis.question_text,
+          previous: prevQuestion ? {question_text: prevQuestion.question_text, answer: prevQuestion.answer} : null
+        })
+        // 归并结果只在数量不变多时采用，避免模型凭空新增要求；否则保留原始 requests
+        if (Array.isArray(r.effective_requests) && r.effective_requests.length <= requests.length) effectiveRequests = r.effective_requests
+        if (classify) {
+          classified = r.intent
+          intentReason = r.reason
+          // unclear 保持原样 → 下方提示澄清不生成；只有 fix_variant 缺上一版结果时才降级为 adjust
+          intent = r.intent === 'fix_variant' && !(prevStrategy && prevQuestion) ? 'adjust' : r.intent
+        }
+      } catch (e) {
+        if (classify) {
+          intentSource = 'fallback'
+          intentReason = e.message // 分类失败不让请求失败，回退按调整方向处理，要求用原始列表
+        }
+      }
+    }
+    const merged = JSON.stringify(effectiveRequests) !== JSON.stringify(requests)
+    if (requests.length) emit('intent', {intent, source: intentSource, ...(classified && classified !== intent ? {classified} : {}), ...(intentReason ? {reason: intentReason} : {}), ...(merged ? {effective: effectiveRequests} : {})})
+    // [意图] 不明确：不自动生成，请教师补充说明；保留上一版结果
+    if (intent === 'unclear') {
+      emit('stop', {reason: 'unclear'})
+      return finish({analysis, ...(prevStrategy ? {strategy: prevStrategy} : {}), ...(prevQuestion ? {question: prevQuestion} : {}), notice: '没太理解这条调整要求，请再说具体一点（例如：换个场景 / 提高难度 / 不要用二次函数 / 答案不对 / 原题识别错了）。', clarify: true})
+    }
+    // [意图] 指出原题有误：带上教师反馈重新分析原题（不沿用旧分析），校验完整后再按新分析重新选策略、生成、校验
+    if (intent === 'fix_original') {
+      analysis = await ask('analyze', {text, feedback: requests[requests.length - 1], previous: analysis}, image)
+      if (analysis.recognition_status != 'complete' || !analysis.question_text.trim() || !analysis.core_knowledge.length) {
+        emit('stop', {reason: 'recognition_incomplete', analysis})
+        return finish({analysis, notice: '请修正原题后再提交。' + analysis.uncertainties.join(' ')})
+      }
+    }
+    // 后续三个节点共享的上下文：原题分析 + 有效要求（intent 归并后）+ 本轮内纠错记录（校验失败结果）
+    const context = {analysis, requests: effectiveRequests, errors: []}
     let strategy, question, redo = true
+    // [意图] fix_variant：沿用上一版策略和题目，第一轮直接按「修正」处理（redo=false 跳过 strategy）
+    if (intent === 'fix_variant') {
+      strategy = prevStrategy
+      question = prevQuestion
+      redo = false
+    } else if (intent === 'adjust' && prevQuestion) {
+      // [意图] adjust：第一轮把上一版题目作为 previous 参考（mode 仍为「重新生成」），让模型知道上一版是什么
+      question = prevQuestion
+    }
     // [循环] 生成 → 校验，最多 3 轮；redo=true 表示下一轮要重新选策略
     for (let i = 0; i < 3; i++) {
       const round = i + 1
       emit('round:start', {round, redo})
       // [节点2] 变式策略决策：仅在 redo 时重跑，局部修正沿用上一轮策略
       if (redo) strategy = await ask('strategy', context, undefined, round)
-      // [节点3] 变式题生成：redo 时 mode=重新生成，否则 mode=修正（带上 previous 上一版题目）
-      question = await ask('generate', {...context, strategy, previous: question, mode: redo ? '重新生成' : '修正'}, undefined, round)
+      // [节点3] 变式题生成：第 1 轮需要重选策略时 mode=重新生成（adjust 时 previous 仅作参考）；其余轮次（修正轮、重选策略后的第 3 轮、fix_variant 首轮）一律 mode=修正，带上上一版题目，避免丢掉接近正确的上一版重新换数据踩坑
+      question = await ask('generate', {...context, strategy, previous: question, mode: i === 0 && redo ? '重新生成' : '修正'}, undefined, round)
       // [节点4] 独立质量校验：输入原题/分析/策略/生成的题目，关键项不确定判失败
       const v = await ask('validate', {...context, strategy, question}, undefined, round)
       const status = decision(v)

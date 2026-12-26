@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FeedbackIntent",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "intent": {
+      "type": "string",
+      "enum": [
+        "adjust",
+        "fix_variant",
+        "fix_original",
+        "unclear"
+      ],
+      "description": "教师最新反馈的意图：adjust 调整方向/要求；fix_variant 指出上一版变式题有错；fix_original 指出原题识别/内容有误；unclear 无法判断（latest 为 null 时固定 adjust）"
+    },
+    "reason": {
+      "type": "string",
+      "description": "一句话说明判断依据"
+    },
+    "effective_requests": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "整理后的有效调整要求：按原顺序、保留原话；矛盾/被覆盖的旧要求、已处理过的错误反馈去掉；最多 6 条"
+    }
+  },
+  "required": [
+    "intent",
+    "reason",
+    "effective_requests"
+  ]
+}

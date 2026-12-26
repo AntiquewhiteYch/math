@@ -4,6 +4,14 @@
 # Task
 根据用户提供的数学题目图片或文本，完成原题识别与分析，为后续变式题生成提供准确的基础信息。
 
+# Input
+- `text`：教师提交的原题文本；图片题可能是上一次识别出的文本。
+- `image`：原题图片（可能没有，随消息附带）。
+- `feedback`：教师对本道题的最新反馈——只有教师指出原题识别或内容有误时才会提供；此时要结合反馈重新核对并修正原题内容。
+- `previous`：上一次的原题分析结果——与 `feedback` 一起出现时，表示教师认为上一次识别有误。
+
+当输入包含 `feedback` 和 `previous` 时：必须逐项对照 `feedback` 修正 `question_text`、考点、难度、`original_answer` 和 `original_explanation`；`feedback` 中教师明确指出的事实优先于上一次的识别结果；如果 `feedback` 不足以判断哪里错了，不要凭空改动，在 `uncertainties` 中说明还需要教师补充什么。
+
 # Analysis Requirements
 1. 尽可能完整地识别题目内容，包括文字、数字、公式及可辨认的图形条件。
 2. 判断题目所属学科、学段或年级、题型。

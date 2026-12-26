@@ -30,6 +30,9 @@ const CHECK_LABELS = {
 }
 const STRATEGY_NAMES = {A: '改变数字', B: '改变场景', C: '改变条件', D: '改变解题切入点'}
 const fmtStrategy = arr => (arr || []).map(s => STRATEGY_NAMES[s] ? `${s} ${STRATEGY_NAMES[s]}` : s).join('、')
+const INTENT_LABELS = {adjust: '调整方向/要求', fix_variant: '指出上一版错误', fix_original: '纠正原题', unclear: '不明确（提示澄清）'}
+const INTENT_SOURCES = {model: '模型判断', preset: '快捷按钮', fallback: '分类失败兜底', default: '未分类（非自由输入）', none: '无调整要求'}
+const fmtIntent = e => `${INTENT_LABELS[e.intent] || e.intent}（${INTENT_SOURCES[e.source] || e.source || '-'}${e.reason ? '：' + oneLine(e.reason, 60) : ''}）${e.classified && e.classified !== e.intent ? ` [模型分类=${e.classified}]` : ''}`
 
 const fmtTime = ts => {
   const d = new Date(ts), p = n => String(n).padStart(2, '0')
@@ -70,6 +73,8 @@ function outcomeOf(list) {
   if (err) return {icon: '✗', text: '异常：' + err.error}
   if (!list.some(e => e.type === 'run:end')) return {icon: '…', text: '未结束'}
   if (list.some(e => e.type === 'fallback')) return {icon: '✗', text: '拦截'}
+  if (list.some(e => e.type === 'stop' && e.reason === 'fix_original')) return {icon: '■', text: '提示·纠正原题'}
+  if (list.some(e => e.type === 'stop' && e.reason === 'unclear')) return {icon: '■', text: '待澄清'}
   if (list.some(e => e.type === 'stop')) return {icon: '■', text: '停止·识别不完整'}
   const result = list.find(e => e.type === 'run:end').result
   return result?.notice ? {icon: '⚠', text: '带提示通过'} : {icon: '✓', text: '通过'}
@@ -152,10 +157,11 @@ function buildRounds(list) {
 }
 
 // 4. 摘要模式：每轮做了什么
-// 第 1 轮是首次选择/生成；后续 redo=true 才是重新决策策略并重新生成；redo=false 是沿用策略修正
+// redo=true 表示本轮重选策略，首轮为首次选策略；生成方式按实际 mode：修正=带上一版修正，重新生成=全新/参考上一版重出
 const roundKind = r => {
-  const gen = r.mode ? (r.redo ? (r.round === 1 ? ' · 首次生成' : ' · 重新生成') : ' · 修正上一版') : ''
-  return (r.round === 1 ? '首次选策略' : r.redo ? '重选策略' : '沿用策略') + gen
+  const gen = !r.mode ? '' : r.mode === '修正' ? ' · 修正上一版' : r.round === 1 ? ' · 首次生成' : ' · 重新生成'
+  if (!r.redo) return '沿用策略' + gen // fix_variant 第一轮沿用上一版策略
+  return (r.round === 1 ? '首次选策略' : '重选策略') + gen
 }
 function printRoundSummary(r, prev) {
   console.log(bold(`第 ${r.round} 轮（${roundKind(r)}）`))
@@ -200,9 +206,14 @@ function printSummary(list) {
   if (start?.input?.text) console.log('原题：' + start.input.text)
   if (start?.input?.requests?.length) console.log('教师要求：' + start.input.requests.join(' / '))
   if (start?.input?.image) console.log(`图片：${start.input.image.mime || 'image'} ${start.input.image.chars} 字符`)
+  const ie = list.find(e => e.type === 'intent')
+  if (ie?.effective) console.log('有效要求：' + (ie.effective.join(' / ') || '（无）'))
+  if (ie) console.log('意图：' + fmtIntent(ie))
   console.log()
   if (rounds.length) rounds.forEach((r, i) => printRoundSummary(r, rounds[i - 1]))
-  if (list.some(e => e.type === 'stop')) console.log('■ 停止：原题识别不完整，未进入策略/生成\n')
+  if (list.some(e => e.type === 'stop' && e.reason !== 'fix_original' && e.reason !== 'unclear')) console.log('■ 停止：原题识别不完整，未进入策略/生成\n')
+  if (list.some(e => e.type === 'stop' && e.reason === 'unclear')) console.log('■ 待澄清：没理解调整要求，已请教师补充说明（未进入策略/生成）\n')
+  if (list.some(e => e.type === 'stop' && e.reason === 'fix_original')) console.log('■ 提示：原题识别有误，已请教师修改原题输入框（未进入策略/生成）\n')
   const err = list.find(e => e.type === 'run:error') || list.find(e => e.type === 'request:error')
   if (err) console.log(`✗ 异常：${err.error}\n`)
   if (end?.result?.notice) console.log('提示：' + end.result.notice)
@@ -248,7 +259,8 @@ function formatOutput(node, o) {
 
 function printDetail(list) {
   const inputSummary = (node, d = {}) => {
-    if (node === 'analyze') return '题目：' + oneLine(d.text, 80)
+    if (node === 'analyze') return '题目：' + oneLine(d.text, 80) + (d.feedback ? '  ·  教师反馈：' + oneLine(d.feedback, 40) : '')
+    if (node === 'intent') return d.latest ? '最新反馈：' + oneLine(d.latest, 40) : '只整理要求（无新输入）'
     if (node === 'strategy') return `要求：${oneLine((d.requests || []).join(' / '), 40) || '无'}${d.errors?.length ? ' + 纠错 ' + d.errors.length + ' 条' : ''}`
     if (node === 'generate') return `mode=${d.mode}${d.previous ? ' + 上一版题目' : ''}${d.errors?.length ? ' + 纠错 ' + d.errors.length + ' 条' : ''}`
     if (node === 'validate') return '校验：' + oneLine(d.question?.question_text, 80)
@@ -264,8 +276,11 @@ function printDetail(list) {
       console.log(`\n▶ ${bold('analyze')} ${dim('（复用上次分析，未调用模型）')}`)
       console.log(formatOutput('analyze', e.output))
       if (verbose) console.log(dim(showJSON(e.output)))
+    } else if (e.type === 'intent') {
+      console.log(`\n意图：${fmtIntent(e)}`)
+      if (e.effective) console.log('有效要求：' + (e.effective.join(' / ') || '（无）'))
     } else if (e.type === 'round:start') {
-      const kind = e.round === 1 ? '首次选策略' : e.redo ? '重选策略' : '沿用策略，修正上一版'
+      const kind = !e.redo ? '沿用策略，修正上一版' : e.round === 1 ? '首次选策略' : '重选策略'
       console.log('\n' + bold(`── 第 ${e.round} 轮（${kind}）──`))
     } else if (e.type === 'node:start') {
       console.log(`\n▶ ${bold(e.node)}${tag} 第${e.attempt}次尝试  ${dim(inputSummary(e.node, e.input))}`)
@@ -300,7 +315,7 @@ function printDetail(list) {
     } else if (e.type === 'retry') {
       console.log(`→ 进入第 ${e.nextRound} 轮（${e.redo ? '重选策略' : '沿用策略修正'}），累计错误 ${e.errors} 条`)
     } else if (e.type === 'stop') {
-      console.log(`\n■ ${red('停止')}：原题识别不完整，不进入策略/生成`)
+      console.log(`\n■ ${red('停止')}：${e.reason === 'fix_original' ? '教师指出原题有误 → 提示修改原题输入框，不进入策略/生成' : e.reason === 'unclear' ? '调整要求不明确 → 提示教师补充说明，不进入策略/生成' : '原题识别不完整，不进入策略/生成'}`)
     } else if (e.type === 'fallback') {
       console.log(`\n■ ${red('兜底')}：3 轮仍未通过，拦截题目（累计错误 ${e.errors} 条）`)
     } else if (e.type === 'run:end') {

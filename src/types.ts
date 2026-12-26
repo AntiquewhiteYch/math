@@ -12,5 +12,7 @@ export interface VariantResult {
   strategy?: any
   question?: any
   notice?: string
+  clarify?: boolean // 意图不明确时服务端返回：提示教师补充说明，不生成
+  requests?: string[] // intent 节点整理后的有效要求（去掉互相矛盾的旧要求），前端存回 task.requests
   error?: string
 }

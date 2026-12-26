@@ -13,6 +13,26 @@ const init: TaskState = {text: DEMO ? sample : '', requests: [], result: null}
 /** 按当前模式生成 localStorage 键后缀：demo / mock / true(live) / false(未配置) */
 const modeKey = (mockMode: boolean, liveMode: boolean) => DEMO ? 'demo' : mockMode ? 'mock' : String(liveMode)
 
+/** 调整要求只保留最近的：快捷按钮按槽位覆盖（提高难度/恢复基础互斥、换个场景覆盖），自由输入追加；最多保留 6 条（矛盾由服务端 intent 节点归并） */
+const MAX_REQUESTS = 6
+const PRESET_SLOTS: Record<string, string[]> = {
+  提高难度: ['提高难度', '恢复基础'],
+  恢复基础: ['提高难度', '恢复基础'],
+  换个场景: ['换个场景']
+}
+function nextRequests(prev: string[], r: string, kind?: 'preset' | 'free') {
+  if (!r) return prev
+  let next = [...prev]
+  if (kind === 'preset') {
+    const same = PRESET_SLOTS[r] || [r]
+    next = next.filter(v => !same.includes(v))
+  } else if (next[next.length - 1] === r) {
+    return prev // 连续重复的自由输入不重复记
+  }
+  next.push(r)
+  return next.slice(-MAX_REQUESTS)
+}
+
 function App() {
   const [stage, setStage] = useState('')
   const [reading, setReading] = useState(false)
@@ -140,25 +160,41 @@ function App() {
     }
   }
 
-  // [工作流入口] 生成或调整都走这里；r 为调整要求（换场景/提高难度/自定义），会追加进 requests 并重跑全流程
-  async function go(r = '') {
+  // [工作流入口] 生成或调整都走这里；r 为调整要求（快捷按钮或自定义输入），会追加进 requests 并重跑全流程
+  // kind：'preset' 快捷按钮（不判意图，只按调整方向；要求 ≥2 条时服务端会整理要求）；'free' 自由输入（服务端调用 intent 节点判断意图并整理要求）
+  async function go(r = '', kind?: 'preset' | 'free') {
     if (reading || busy) return
     setBusy(true)
     setStage('正在提交')
     setMsg('')
     ;(document.activeElement as HTMLElement)?.blur()
-    // [要求累积] 教师要求按时间顺序累积，冲突以最新为准（由模型理解）
-    const data = {...task, requests: r ? [...task.requests, r] : task.requests}
+    // [要求收敛] 只保留最近的要求：快捷按钮按槽位覆盖、自由输入追加、最多 6 条（演示模式保持旧的累积行为）
+    const data = {...task, requests: DEMO ? (r ? [...task.requests, r] : task.requests) : nextRequests(task.requests, r, kind)}
     try {
       if (!DEMO && !live) throw Error('未配置模型，请在 .env 配置 MODEL_KEY 并重启服务。')
-      // 已识别过图片：后续调整用识别出的文本，不重复上传图片；页面上的原图和输入框保持用户输入的样子
+      // 已识别过图片：后续调整用识别出的文本；图片仍随请求发送（只有重新分析时才会用到，常规调整复用 analysis 不调用 analyze）
       // 带上已有的原题分析：调整要求/重新生成时服务端直接复用，跳过 analyze 调用（原题变了会重置 task.result，自然重新分析）
-      const result = DEMO ? demo(data) : await submit({text: task.recognized || task.text, image: task.recognized ? '' : image, requests: data.requests, analysis: task.result?.analysis}, setStage)
+      // previous 是上一版结果：自由输入被判定为「指出上一版错误」时，服务端复用策略并带上一版题目做修正
+      const result = DEMO ? demo(data) : await submit({
+        text: task.recognized || task.text,
+        image,
+        requests: data.requests,
+        analysis: task.result?.analysis,
+        feedbackKind: kind,
+        previous: task.result ? {strategy: task.result.strategy, question: task.result.question} : undefined
+      }, setStage)
       if (result.error) throw Error(result.error)
       // 识别结果只记在 task.recognized 供后续提交使用，不改输入框文本、不移除图片预览
       const recognized = result.analysis.recognition_status === 'complete' && result.analysis.question_text ? result.analysis.question_text : task.recognized
-      save({...data, recognized, result})
-      setFeedback('')
+      // 服务端 intent 节点整理后的有效要求（去掉了互相矛盾的旧要求）；存回任务，下次在这份列表上继续追加
+      const requests = Array.isArray(result.requests) ? result.requests as string[] : data.requests
+      if (result.clarify) {
+        // 意图不明确：不把这条反馈记进 requests，保留反馈输入框文字方便教师改写
+        save({...task, recognized, result})
+      } else {
+        save({...data, requests, recognized, result})
+        setFeedback('')
+      }
       requestAnimationFrame(() => {
         if (matchMedia('(max-width:740px)').matches) resultBox.current?.scrollIntoView({behavior: 'smooth', block: 'start'})
       })
@@ -238,12 +274,12 @@ function App() {
                 </details>
                 <div className="choices">
                   {['换个场景', '提高难度', '恢复基础'].map(r => (
-                    <button disabled={busy} key={r} onClick={() => go(r)}>{r}</button>
+                    <button disabled={busy} key={r} onClick={() => go(r, 'preset')}>{r}</button>
                   ))}
                 </div>
                 <form onSubmit={e => {
                   e.preventDefault()
-                  if (feedback.trim()) go(feedback.trim())
+                  if (feedback.trim()) go(feedback.trim(), 'free')
                 }}>
                   <input disabled={busy} value={feedback} placeholder="输入调整要求" onChange={e => setFeedback(e.target.value)}/>
                   <button disabled={busy}>调整 →</button>

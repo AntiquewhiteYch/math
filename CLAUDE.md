@@ -10,12 +10,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Git：个人项目，用户要求直接在 `main` 上提交并推送到 `origin/main`，不需要切分支。
 - 设计基线文档：`docs/AI错题变式出题系统_AI工作流设计方案_V1.1.md`（产品边界与流程）、`docs/AI错题变式出题系统_四节点Schema与Prompt_V0.1.md`（字段与 Prompt 初稿）。**设计与实现有差异时，以 README「实现边界」和代码为准**（比如设计里的反馈路由未实现，见下）。
 - `docs/产品问题记录.md`：从 AI 产品经理面试价值角度记录的产品问题清单（现状/方案/验证/面试价值）；有新问题、教师反馈或评测证据时更新，不编造数据。
+- `docs/面试案例.md`：把问题清单里的高价值案例整理成 STAR 口述稿 + 追问预演；数字必须来自日志/评测，未验证的标注“待验证”。
 
 ## 常用命令
 
 命令都在项目根目录执行（Node 24+、pnpm 9）。服务端按相对路径读取 `.env`、`dist/`、`server/prompts`，必须从根目录启动。
 
-- `pnpm test`：`node --test server/`，8 个测试，不访问网络
+- `pnpm test`：`node --test server/`，20 个测试，不访问网络
 - 单文件：`node --test server/workflow.test.mjs`；按名称：`node --test --test-name-pattern "连续失败" server/`
 - `pnpm build`：Vite 构建前端到 `dist/`（服务端直接托管它）
 - `pnpm start`：启动 `server/server.mjs`，http://127.0.0.1:3000；`.env` 里有 `MODEL_KEY` 走真实模型，否则前端显示未配置模型并禁用生成（本地演示用 `pnpm demo`）
@@ -37,18 +38,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `server/server.mjs` | HTTP 入口：`/api/variant-tasks` + 托管 `dist/` |
 | `src/App.tsx` | 单页 React 前端（两栏：原题 / 变式题） |
 
-数据流（live 模式）：`App.go()` → POST `/api/variant-tasks`（`{text, image, requests}`）→ `run()` → 若请求头 `Accept: application/x-ndjson`，先逐行推 `{stage}`，最后推结果 → 前端把 `{text, requests, result}` 存 localStorage。
+数据流（live 模式）：`App.go()` → POST `/api/variant-tasks`（`{text, image, requests, analysis, feedbackKind, previous}`）→ `run()` → 若请求头 `Accept: application/x-ndjson`，先逐行推 `{stage}`，最后推结果（含 `requests`：intent 整理后的有效要求）→ 前端把 `{text, requests, recognized?, result}` 存 localStorage。
 
 ### 四节点（Prompt 与 Schema 是单一来源）
 
-`server/prompts/<n>.md` + `server/schemas/<n>.json`（`n` = `analyze / strategy / generate / validate`）。`workflow.mjs` 启动时读入、Ajv 编译校验；`provider()` 把 prompt + 通用约束 + 序列化 Schema 拼成 system 消息，输入 JSON 放 user 消息。改 Prompt/Schema 只改这两处文件。
+`server/prompts/<n>.md` + `server/schemas/<n>.json`（核心四节点 `n` = `analyze / strategy / generate / validate`，外加 `intent` 节点：自由输入时判断意图并整理有效要求；没有自由输入但 `requests` ≥ 2 条时只整理要求）。`workflow.mjs` 启动时读入、Ajv 编译校验；`provider()` 把 prompt + 通用约束 + 序列化 Schema 拼成 system 消息，输入 JSON 放 user 消息。改 Prompt/Schema 只改这两处文件。
 
 `workflow.mjs` 关键行为：
 
 1. **ask()**：单节点 Schema 不通过或调用异常，最多再试 1 次（共 2 次）；仍失败抛 `"<节点> 节点异常…"`。
 2. **节点 1 analyze**：唯一接收图片的节点（走 `VISION_MODEL`）；后续节点只吃识别出的文本。`run()` 若收到前端带回的有效 `analysis`（通过 analyze Schema 校验，且 `recognition_status=complete`、题干非空、`core_knowledge` 非空）→ 直接复用并 emit `analysis:reused`，不调用模型；不合法/未传则调用 analyze，若 `recognition_status != 'complete'`、题干为空或无 `core_knowledge` → 立即返回 `{analysis, notice}`。
 3. **循环**：`strategy → generate → validate` 最多 3 轮（i = 0,1,2）。
-   - `generate` 输入 `{analysis, requests, errors, strategy, previous, mode}`：首轮 `mode='重新生成'`，修正轮 `mode='修正'` 并带上一版 `previous`。
+   - `generate` 输入 `{analysis, requests, errors, strategy, previous, mode}`：只有第 1 轮且需要重选策略时 `mode='重新生成'`（`adjust` 时 `previous` 仅作参考）；其余轮次——修正轮、第 2 次失败后重选策略的第 3 轮、`fix_variant` 首轮——一律 `mode='修正'` 并带上一版 `previous`（即使第 3 轮重选了策略，也以上一版为基础按 errors 修正，避免丢掉接近正确的上一版、换一套数据重新踩坑）。
    - `errors` 逐轮累积未通过的校验结果，下游节点据此纠错。
    - 下一轮是否重跑 `strategy`（`redo`）：第 2 轮失败（`i===1`），或 `core_knowledge_consistency` / `variation_effectiveness` 未 pass；否则沿用策略只做修正。
    - 第 3 轮仍 `warn` → 带提示放行；仍不通过 → 只返回 `{analysis, notice}`，不返回 `question`。
@@ -56,8 +57,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
    - `block`：关键三项 `mathematical_correctness` / `core_knowledge_consistency` / `question_completeness` 任一非 pass 或 severity 非 none；或任一 `critical`；或 `failure_type` ∈ {`mathematical_error`, `core_knowledge_deviation`, `incomplete_or_ambiguous`}。
    - `pass`：五项全 `pass`+`none`，且 `overall_result=pass`、`display_decision=display`、`failure_type=none`。
    - `warn`：`variation_effectiveness` 或 `difficulty_alignment` 未 pass，且 `failure_type` ∈ {`none`, `variation_insufficient`, `difficulty_mismatch`, `multiple_issues`}；其余 `block`。
-5. **教师要求**：前端把每次调整（快捷按钮「换个场景/提高难度/恢复基础」或自定义输入）追加进 `task.requests`，请求带上已有 `task.result.analysis`；服务端复用 analysis 后重跑 `strategy → generate → validate`（首次生成或原题变化才跑 analyze）。仍不做设计文档里的反馈路由（按反馈类型决定是否跳过 strategy）、节点级续跑、持久纠错库（跨请求的 errors），冲突以最新为准靠模型理解。`reset()`（清空重来/载入示例）清空 `requests` 与 `result`。
-6. **onEvent**：`run(input, call, progress, onEvent)` 第 4 个可选参数，默认为空函数；在所有关键位置 emit 结构化事件（见「过程日志」），测试也用它验证流程。
+5. **教师要求**：前端把每次调整（快捷按钮「换个场景/提高难度/恢复基础」调 `go(r, 'preset')`，自定义输入调 `go(r, 'free')`）合并进 `task.requests`：`nextRequests()` 快捷按钮按槽位覆盖（提高难度/恢复基础互斥、换个场景覆盖）、自由输入追加（连续重复不记）、最多保留最近 6 条（DEMO 模式仍简单累加）。请求带 `analysis`（已有原题分析）、`feedbackKind`（`preset`/`free`）、`previous`（`{strategy, question}` 上一版结果）。服务端 `intent` 节点整理出的有效要求（见下条）作为后续节点使用的 requests，并通过结果 `requests` 字段返回；前端非 clarify 时把它存回 `task.requests`（下次在这份不矛盾列表上追加）。服务端复用 analysis 后重跑 `strategy → generate → validate`（首次生成或原题变化才跑 analyze）；`adjust` 第一轮把上一版题目作为 `previous` 参考传入 `generate`（`mode` 仍为 `重新生成`，见 `generate.md` 第 7 条）。`reset()`（清空重来/载入示例）清空 `requests` 与 `result`。
+6. **意图路由与要求整理**：满足任一条件调用 `intent` 节点（`intent.md`/`intent.json`，输出 `intent` + `effective_requests`）：①`feedbackKind='free'` 且 `requests` 非空 → 判断意图并整理要求；②没有自由输入但 `requests` ≥ 2 条 → 只整理要求（输入 `latest: null`，不采用模型给的 intent，`source` 仍为 `preset`/`default`）；只有 1 条时不调用。`effective_requests` 规则：按时间从旧到新、同一维度冲突以最新为准删旧的、不冲突的保留原话（快捷按钮原文不改写）、上限 6 条；`fix_original`/`unclear` 的最新反馈不放入，更早的"指出错误"类反馈不保留（最新的 `fix_variant` 保留）。结果 emit `intent {intent, source: model|preset|default|fallback|none, reason, classified?, effective?}`（`effective` 仅在与原始 requests 不同时带）。`effective_requests` 仅在 `length <= requests.length` 时采用并替换后续 `strategy/generate/validate` 的 `requests`（`fix_original` 重新分析仍用原始最新反馈）；调用失败时退回原始 requests（自由输入时 `source='fallback'`）。意图分支：
+   - `adjust` → 复用 analysis，`strategy → generate → validate`（原路径）
+   - `unclear` → 不自动生成：返回提示请教师补充说明（保留上一版 `strategy/question`），结果带 `clarify: true`，emit `stop {reason:'unclear'}`；前端据此不把这条反馈记入 `requests`、保留反馈输入框文字方便改写
+   - `fix_variant`（需 `previous.strategy` / `previous.question` 均通过对应 Schema）→ 跳过 strategy，第一轮 `redo=false`：沿用上一版策略、把上一版题目作为 `previous`、`mode='修正'` 生成并校验；失败后的轮次沿用原回退逻辑
+   - `fix_original` → 不沿用旧分析：带上最新反馈重新调用 `analyze`（输入 `{text, feedback: 最新反馈, previous: 旧分析}` + 随请求发送的原图，分析 Prompt 的 `feedback`/`previous` 约定见 `analyze.md`），校验完整后按新分析重新 `strategy → generate → validate`（`redo=true`，不沿用上一版策略/题目）；重析后识别不完整则走原有 `recognition_incomplete` 停止分支
+   - `intent` 节点调用失败、`fix_variant` 但缺有效 `previous` → 一律兜底按 `adjust` 处理（不会让请求失败）
+7. **onEvent**：`run(input, call, progress, onEvent)` 第 4 个可选参数，默认为空函数；在所有关键位置 emit 结构化事件（见「过程日志」），测试也用它验证流程。
 
 ### 模型调用 `server/deepseek.mjs`
 
@@ -68,8 +75,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### 服务端 `server/server.mjs`
 
 - 只监听 `127.0.0.1:${PORT:-3000}`（`PORT` 环境变量可改，用于避开已占用的端口）。`GET /api/variant-tasks` 返回 `{live, mock}`（`mock` = `LOCAL_FIXTURE==='1'`，由 `server/local.mjs` 设置）。非 live 的 POST 返回 `{error:'请先配置模型'}`。
-- 过程日志：每次 POST 生成一个 `runId`，把全过程事件追加到 `logs/runs.jsonl`（JSONL，一行一个事件 `{ts, runId, seq, type, ...}`，`logs/` 已 gitignore，仅在服务端，不返回前端）。事件类型：`run:start`（输入 text/requests、图片只记 chars/mime，复用分析时带 `reusedAnalysis: true`）、`stage`（推给前端的进度文案）、`analysis:reused`（复用了哪份原题分析，含 `output`）、`round:start`（round 从 1 起、redo）、`node:start` / `node:end`（node、round、attempt 1-2、输入、输出、耗时 ms、`ok`、`schemaErrors` 或 `error`，原始返回不是合法 JSON 时额外带 `raw`；调用抛错和 Schema 不通过都会各记一条 `node:end`）、`decision`（round、status、完整校验输出）、`retry`（nextRound、redo、errors 数）、`stop`（识别不完整）、`fallback`（3 轮兜底）、`run:end`（总耗时 + 最终结果）、`run:error`（异常）、`request:error`（HTTP 层原始异常 + stack，前端看不到的细节在这里）。按 `runId` 过滤即可还原一次完整请求（含每一轮、每次重试）。
-- POST 校验：Content-Type 为 JSON；请求体 ≤ 6,500,000 字符（超了 `throw '图片过大'`）；`text` ≤ 20000 且 text/image 至少有一个；`image` 必须匹配 `data:image/(png|jpeg|webp);base64,...`；`requests` ≤ 50 条且每条 ≤ 2000 字符；可选 `analysis`（前端带回的已有分析，只接受普通对象，具体是否复用由 `workflow.mjs` 按 analyze Schema 校验，不合法回退重新分析）。
+- 过程日志：每次 POST 生成一个 `runId`，把全过程事件追加到 `logs/runs.jsonl`（JSONL，一行一个事件 `{ts, runId, seq, type, ...}`，`logs/` 已 gitignore，仅在服务端，不返回前端）。事件类型：`run:start`（输入 text/requests、图片只记 chars/mime，复用分析时带 `reusedAnalysis: true`，有反馈类型时带 `feedbackKind`）、`stage`（推给前端的进度文案）、`analysis:reused`（复用了哪份原题分析，含 `output`）、`intent`（意图路由结果 `intent`、`source`、`reason`，模型分类与最终路由不一致时带 `classified`；整理后的有效要求与原始不同时带 `effective`）、`round:start`（round 从 1 起、redo）、`node:start` / `node:end`（node、round、attempt 1-2、输入、输出、耗时 ms、`ok`、`schemaErrors` 或 `error`，原始返回不是合法 JSON 时额外带 `raw`；调用抛错和 Schema 不通过都会各记一条 `node:end`）、`decision`（round、status、完整校验输出）、`retry`（nextRound、redo、errors 数）、`stop`（识别不完整）、`fallback`（3 轮兜底）、`run:end`（总耗时 + 最终结果）、`run:error`（异常）、`request:error`（HTTP 层原始异常 + stack，前端看不到的细节在这里）。按 `runId` 过滤即可还原一次完整请求（含每一轮、每次重试）。
+- POST 校验：Content-Type 为 JSON；请求体 ≤ 6,500,000 字符（超了 `throw '图片过大'`）；`text` ≤ 20000 且 text/image 至少有一个；`image` 必须匹配 `data:image/(png|jpeg|webp);base64,...`；`requests` ≤ 50 条且每条 ≤ 2000 字符；可选 `analysis` 与 `previous`（前端带回的已有分析/上一版结果，只接受普通对象，具体是否可用由 `workflow.mjs` 按对应 Schema 校验，不合法回退）；可选 `feedbackKind`（只认 `preset` / `free`）。
 - 其余路径只放行 `/`、`/index.html`、`/assets/*`，从 `dist/` 读取。
 - 注意：catch 里**只有 message 含“节点”的错误会原样返回**，其他异常（包括上面校验 throw 的中文提示）都变成「请求失败，请检查输入和图片大小。」；错误响应 HTTP 仍是 200，前端靠 `result.error` 识别。
 
@@ -78,7 +85,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 模式：`DEMO`（`import.meta.env.MODE === 'demo'`，仅 `pnpm demo`）→ 不请求 `/api`、不调模型，走 `src/demo.ts`（只认内置和倍题句式：页数 1–999、倍数 2–20，调整词「难/提高」「简单/基础」「换/场景」），默认填示例题、显示「载入示例」按钮，localStorage key `math-demo`。否则启动时 `GET /api/variant-tasks` 决定：`mock`（固定响应） / `live`（已配置 key） / 都不是则显示「未配置模型」且禁用生成。
 - localStorage：任务存 `math-<mode>`（`demo` | `mock` | `true` | `false`），内容 `{text, requests, recognized?, result}`；压缩后的原图（base64 data URL）单独存 `math-image-<mode>`，只在上传/清空/改文字时读写，超配额 try/catch 忽略（只保留本次页面预览）。图片仍只在提交时随请求发送。
 - 图片：粘贴/拖入/上传/拍照 → canvas 压成最长边 ≤2400 的 JPEG，`toDataURL` 超 5.8M 字符再降质；DEMO 且有图片时禁止提交（演示模式只能预览），非 DEMO 未配置模型时生成按钮禁用。
-- 成功返回后不改动输入框文本、不移除图片预览：识别 `complete` 时把 `analysis.question_text` 记到 `task.recognized`（存 localStorage），后续提交用 `text=recognized` 且不再传 `image`（避免重复识图）；用户编辑输入框或重新上传图片会重置它。
+- 成功返回后不改动输入框文本、不移除图片预览：识别 `complete` 时把 `analysis.question_text` 记到 `task.recognized`（存 localStorage），后续提交用 `text=recognized`；图片仍随预览一起随请求发送，但常规调整复用 `analysis` 不会调用 `analyze`，只有首次生成或 `fix_original` 重新分析时才会用到图片（走 `VISION_MODEL`）。用户编辑输入框或重新上传图片会重置它。
 - `src/MathText.tsx` 用 KaTeX 渲染 `$...$` / `$$...$$`（`throwOnError: false`）。`src/types.ts` 对 `result` 用 `any`，字段以 schema 为准。样式在 `src/style.css`。
 
 ## 已知边界（README 为准）

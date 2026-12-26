@@ -70,6 +70,231 @@ test('analysis 无效或不完整时回退重新分析', async () => {
   }
 })
 
+test('自由输入 fix_variant：复用策略并带上一版题目修正', async () => {
+  const called = [], events = []
+  const seen = {}
+  const output = await run({text: '2x=4', requests: ['答案不对，应该是 3'], analysis, feedbackKind: 'free', previous: {strategy, question: generate}}, async (n, d) => {
+    called.push(n)
+    if (n == 'intent') {
+      seen.latest = d.latest
+      return {intent: 'fix_variant', reason: '指出答案错误', effective_requests: ['答案不对，应该是 3']}
+    }
+    if (n == 'generate') {
+      seen.mode = d.mode
+      seen.previous = d.previous
+      seen.strategy = d.strategy
+      return {...generate, answer: '3'}
+    }
+    return passValidation()
+  }, () => {}, e => events.push(e))
+  assert.deepEqual(called, ['intent', 'generate', 'validate']) // 跳过 analyze 与 strategy
+  assert.equal(seen.latest, '答案不对，应该是 3')
+  assert.equal(seen.mode, '修正')
+  assert.deepEqual(seen.previous, generate)
+  assert.deepEqual(seen.strategy, strategy)
+  assert.equal(output.question.answer, '3')
+  const ie = events.find(e => e.type == 'intent')
+  assert.equal(ie.intent, 'fix_variant')
+  assert.equal(ie.source, 'model')
+  assert.equal(events.find(e => e.type == 'round:start').redo, false)
+})
+
+test('快捷按钮不调用意图分类，按调整方向走完整三轮', async () => {
+  const called = []
+  await run({text: '2x=4', requests: ['提高难度'], analysis, feedbackKind: 'preset', previous: {strategy, question: generate}}, async n => {
+    called.push(n)
+    if (n == 'strategy') return strategy
+    if (n == 'generate') return generate
+    return passValidation()
+  })
+  assert.deepEqual(called, ['strategy', 'generate', 'validate'])
+})
+
+test('自由输入时用 intent 整理后的有效要求，原始 requests 留在日志', async () => {
+  const events = []
+  const seen = {}
+  const output = await run({text: '2x=4', requests: ['出个题干简单点的呗', '提高难度'], analysis, feedbackKind: 'free'}, async (n, d) => {
+    if (n == 'intent') {
+      seen.latest = d.latest
+      return {intent: 'adjust', reason: '难度要求冲突，取最新', effective_requests: ['提高难度']}
+    }
+    if (n == 'strategy') {
+      seen.strategyRequests = d.requests
+      return strategy
+    }
+    if (n == 'generate') {
+      seen.generateRequests = d.requests
+      return generate
+    }
+    return passValidation()
+  }, () => {}, e => events.push(e))
+  assert.equal(seen.latest, '提高难度')
+  assert.deepEqual(seen.strategyRequests, ['提高难度'])
+  assert.deepEqual(seen.generateRequests, ['提高难度'])
+  assert.deepEqual(output.requests, ['提高难度'])
+  assert.deepEqual(events.find(e => e.type == 'run:start').input.requests, ['出个题干简单点的呗', '提高难度'])
+  const ie = events.find(e => e.type == 'intent')
+  assert.equal(ie.source, 'model')
+  assert.deepEqual(ie.effective, ['提高难度'])
+})
+
+test('快捷按钮且要求 ≥2 条时只整理要求、不判意图', async () => {
+  const events = [], called = []
+  let intentInput = null
+  const output = await run({text: '2x=4', requests: ['出个题干简单点的呗', '提高难度'], analysis, feedbackKind: 'preset'}, async (n, d) => {
+    called.push(n)
+    if (n == 'intent') {
+      intentInput = d
+      return {intent: 'unclear', reason: '不应被采用', effective_requests: ['提高难度']}
+    }
+    if (n == 'strategy') return strategy
+    if (n == 'generate') return generate
+    return passValidation()
+  }, () => {}, e => events.push(e))
+  assert.equal(called[0], 'intent')
+  assert.equal(intentInput.latest, null)
+  assert.deepEqual(intentInput.requests, ['出个题干简单点的呗', '提高难度'])
+  assert.deepEqual(output.requests, ['提高难度']) // 采用整理后的要求
+  const ie = events.find(e => e.type == 'intent')
+  assert.equal(ie.intent, 'adjust') // 快捷按钮不按模型分类走
+  assert.equal(ie.source, 'preset')
+  assert.deepEqual(ie.effective, ['提高难度'])
+})
+
+test('intent 整理失败时退回原始 requests，不影响出题', async () => {
+  const seen = {}
+  const output = await run({text: '2x=4', requests: ['换个场景', '提高难度'], analysis, feedbackKind: 'preset'}, async (n, d) => {
+    if (n == 'intent') throw Error('模型请求失败 500')
+    if (n == 'strategy') {
+      seen.requests = d.requests
+      return strategy
+    }
+    if (n == 'generate') return generate
+    return passValidation()
+  })
+  assert.deepEqual(seen.requests, ['换个场景', '提高难度'])
+  assert.deepEqual(output.requests, ['换个场景', '提高难度'])
+})
+
+test('adjust：第一轮把上一版题目作为 previous 参考，mode 仍为重新生成', async () => {
+  const seen = {}
+  await run({text: '2x=4', requests: ['再难一点'], analysis, feedbackKind: 'free', previous: {strategy, question: generate}}, async (n, d) => {
+    if (n == 'intent') return {intent: 'adjust', reason: '调整难度', effective_requests: ['再难一点']}
+    if (n == 'strategy') return strategy
+    if (n == 'generate') {
+      if (!('previous' in seen)) {
+        seen.previous = d.previous
+        seen.mode = d.mode
+      }
+      return generate
+    }
+    return passValidation()
+  })
+  assert.deepEqual(seen.previous, generate)
+  assert.equal(seen.mode, '重新生成')
+})
+
+test('第 2 次失败重选策略后，第 3 轮仍以修正上一版为主（mode=修正）', async () => {
+  const modes = [], prevs = [], errorCounts = []
+  let strategies = 0, validated = 0, generated = 0
+  const output = await run({text: '2x=4', requests: ['提高难度'], analysis}, async (n, d) => {
+    if (n == 'strategy') {
+      strategies++
+      return strategy
+    }
+    if (n == 'generate') {
+      generated++
+      modes.push(d.mode)
+      prevs.push(d.previous)
+      errorCounts.push(d.errors.length)
+      return {...generate, question_text: '2x+' + generated + '=4'}
+    }
+    if (validated++ < 2) {
+      const v = passValidation()
+      Object.assign(v.checks.mathematical_correctness, {status: 'fail', severity: 'major', issue: '答案与解析不一致', suggestion: '改为 2'})
+      Object.assign(v, {overall_result: 'fail', display_decision: 'do_not_display', failure_type: 'mathematical_error'})
+      return v
+    }
+    return passValidation()
+  })
+  assert.deepEqual(modes, ['重新生成', '修正', '修正'])
+  assert.equal(prevs[0], undefined)
+  assert.equal(prevs[1].question_text, '2x+1=4')
+  assert.equal(prevs[2].question_text, '2x+2=4') // 第 3 轮带着上一版，不丢弃
+  assert.deepEqual(errorCounts, [0, 1, 2])
+  assert.equal(strategies, 2) // 第 3 轮仍重选策略
+  assert.equal(output.question.question_text, '2x+3=4')
+})
+
+test('fix_original：带教师反馈重新分析原题后继续生成', async () => {
+  const called = [], events = []
+  const seen = {}
+  const corrected = {...analysis, question_text: 'x=3', core_knowledge: ['一元一次方程（修正）']}
+  const output = await run({text: '2x=4', requests: ['你识别错了，原题是 x=3'], analysis, feedbackKind: 'free', previous: {strategy, question: generate}}, async (n, d) => {
+    called.push(n)
+    if (n == 'intent') return {intent: 'fix_original', reason: '指出原题有误', effective_requests: []}
+    if (n == 'analyze') {
+      seen.feedback = d.feedback
+      seen.previous = d.previous
+      return corrected
+    }
+    if (n == 'strategy') {
+      seen.strategyAnalysis = d.analysis
+      seen.strategyRequests = d.requests
+      return strategy
+    }
+    if (n == 'generate') return generate
+    return passValidation()
+  }, () => {}, e => events.push(e))
+  assert.deepEqual(called, ['intent', 'analyze', 'strategy', 'generate', 'validate'])
+  assert.equal(seen.feedback, '你识别错了，原题是 x=3')
+  assert.equal(seen.previous.question_text, '2x=4')
+  assert.equal(seen.strategyAnalysis.question_text, 'x=3')
+  assert.deepEqual(seen.strategyRequests, []) // fix_original 的最新反馈不进有效要求（已用于重新分析）
+  assert.equal(output.analysis.question_text, 'x=3')
+  assert.equal(events.some(e => e.type == 'stop'), false)
+  assert.equal(events.find(e => e.type == 'round:start').redo, true) // 原题可能变了 → 重选策略
+})
+
+test('unclear：提示澄清、不生成、保留上一版结果', async () => {
+  const called = [], events = []
+  const output = await run({text: '2x=4', requests: ['今天天气不错'], analysis, feedbackKind: 'free', previous: {strategy, question: generate}}, async n => {
+    called.push(n)
+    return {intent: 'unclear', reason: '与出题无关', effective_requests: []}
+  }, () => {}, e => events.push(e))
+  assert.deepEqual(called, ['intent'])
+  assert.equal(output.clarify, true)
+  assert.match(output.notice, /具体一点/)
+  assert.equal(output.question.question_text, '2x+1=5') // 保留上一版
+  assert.ok(events.some(e => e.type == 'stop' && e.reason == 'unclear'))
+  assert.equal(events.find(e => e.type == 'intent').intent, 'unclear')
+})
+
+test('fix_variant 缺少上一版或分类失败时回退按调整方向处理', async () => {
+  // 1) fix_variant 但没有 previous → 按调整方向；2) intent 调用异常 → 兜底按调整方向
+  const replies = [
+    async () => ({intent: 'fix_variant', reason: '指出错误', effective_requests: ['随便说点']}),
+    async () => { throw Error('模型请求失败 500：服务器故障') }
+  ]
+  for (let i = 0; i < replies.length; i++) {
+    const called = [], events = []
+    const output = await run({text: '2x=4', requests: ['随便说点'], analysis, feedbackKind: 'free', ...(i === 1 ? {previous: {strategy, question: generate}} : {})}, async n => {
+      called.push(n)
+      if (n == 'intent') return replies[i]()
+      if (n == 'strategy') return strategy
+      if (n == 'generate') return generate
+      return passValidation()
+    }, () => {}, e => events.push(e))
+    assert.equal(output.question.question_text, '2x+1=5')
+    assert.equal(called[0], 'intent')
+    assert.ok(called.includes('strategy'))
+    const ie = events.find(e => e.type == 'intent')
+    assert.equal(ie.intent, 'adjust')
+    if (i == 0) assert.equal(ie.classified, 'fix_variant')
+    if (i == 1) assert.equal(ie.source, 'fallback')
+  }
+})
+
 test('过程事件：记录节点重试、每轮决策与回退', async () => {
   const events = []
   let generated = 0

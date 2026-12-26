@@ -9,15 +9,15 @@
       "minLength": 1,
       "description": "完整变式题题干"
     },
-    "answer": {
-      "type": "string",
-      "minLength": 1,
-      "description": "标准答案"
-    },
     "explanation": {
       "type": "string",
       "minLength": 1,
-      "description": "解题过程和解析"
+      "description": "解题过程和解析（先写完整解析，再按解析最终结果填写 answer）"
+    },
+    "answer": {
+      "type": "string",
+      "minLength": 1,
+      "description": "标准答案（必须与 explanation 的最终结果一致）"
     },
     "applied_strategies": {
       "type": "array",
@@ -39,8 +39,8 @@
   },
   "required": [
     "question_text",
-    "answer",
     "explanation",
+    "answer",
     "applied_strategies",
     "generation_notes"
   ]

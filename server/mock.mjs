@@ -9,7 +9,7 @@ for (const k of ['mathematical_correctness', 'core_knowledge_consistency', 'ques
   checks[k] = {status: 'pass', severity: 'none', issue: '', suggestion: ''}
 }
 const validate = {checks, overall_result: 'pass', display_decision: 'display', failure_type: 'none', summary: '模拟校验'}
-const data = {QuestionAnalysis: analysis, VariantStrategy: strategy, VariantQuestion: generate, QuestionValidation: validate}
+const data = {QuestionAnalysis: analysis, VariantStrategy: strategy, VariantQuestion: generate, QuestionValidation: validate, FeedbackIntent: {intent: 'adjust', reason: '模拟固定响应', effective_requests: []}}
 
 createServer(async (req, res) => {
   let raw = ''
@@ -19,5 +19,9 @@ createServer(async (req, res) => {
   const {title} = JSON.parse(messages[0].content.split('JSON Schema ').at(-1))
   console.log(title, Array.isArray(messages[1].content) ? '图片' : '文本')
   await new Promise(resolve => setTimeout(resolve, 350))
-  res.end(JSON.stringify({choices: [{message: {content: JSON.stringify(data[title])}}]}))
+  // intent 节点：原样返回请求里的 requests 作为有效要求，便于联调时保留要求列表
+  const reply = title === 'FeedbackIntent'
+    ? {...data.FeedbackIntent, effective_requests: JSON.parse(messages[1].content).requests || []}
+    : data[title]
+  res.end(JSON.stringify({choices: [{message: {content: JSON.stringify(reply)}}]}))
 }).listen(3219, '127.0.0.1')
