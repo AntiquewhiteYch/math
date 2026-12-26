@@ -185,7 +185,7 @@ function printRoundSummary(r, prev) {
     const v = r.decision.validation
     const st = r.decision.status
     const allPass = Object.values(v.checks || {}).every(c => c.status === 'pass' && c.severity === 'none')
-    console.log(`  校验：${st === 'pass' ? green('pass') : st === 'warn' ? yellow('warn') : red(st)}${allPass ? '（五项全部通过）' : ''}`)
+    console.log(`  校验：${st === 'pass' ? green('pass') : st === 'warn' ? yellow('warn') : red(st)}${allPass ? `（${Object.keys(v.checks || {}).length} 项全部通过）` : ''}`)
     for (const [k, c] of Object.entries(v.checks || {})) {
       if (c.status === 'pass' && c.severity === 'none') continue
       console.log(`    ${red('✗')} ${CHECK_LABELS[k] || k} [${c.status}/${c.severity}]：${c.issue}${c.suggestion ? ' → ' + c.suggestion : ''}`)
