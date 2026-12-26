@@ -24,11 +24,13 @@ const green = s => paint(32, s), red = s => paint(31, s), yellow = s => paint(33
 const CHECK_LABELS = {
   mathematical_correctness: '数学正确性',
   core_knowledge_consistency: '核心考点一致性',
+  question_type_consistency: '题型一致性',
+  key_ability_consistency: '关键考查能力一致性',
   question_completeness: '题目完整性',
   variation_effectiveness: '变式有效性',
   difficulty_alignment: '难度合理性'
 }
-const STRATEGY_NAMES = {A: '改变数字', B: '改变场景', C: '改变条件', D: '改变解题切入点'}
+const STRATEGY_NAMES = {A: '改变数字', B: '改变场景', C: '改变条件', D: '改变解题切入点', E: '改变数学表达结构'}
 const fmtStrategy = arr => (arr || []).map(s => STRATEGY_NAMES[s] ? `${s} ${STRATEGY_NAMES[s]}` : s).join('、')
 const INTENT_LABELS = {adjust: '调整方向/要求', fix_variant: '指出上一版错误', fix_original: '纠正原题', unclear: '不明确（提示澄清）'}
 const INTENT_SOURCES = {model: '模型判断', preset: '快捷按钮', fallback: '分类失败兜底', default: '未分类（非自由输入）', none: '无调整要求'}

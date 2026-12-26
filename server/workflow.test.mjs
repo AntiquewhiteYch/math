@@ -1,20 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {run} from './workflow.mjs'
+import {run, decision} from './workflow.mjs'
 
 const analysis = {question_text: '2x=4', subject: '数学', recognition_status: 'complete', grade: null, question_type: null, core_knowledge: ['方程'], auxiliary_knowledge: [], solution_approach: '两边同除以 2', original_answer: 'x=2', difficulty: '基础', original_explanation: '两边同除以 2，得 x=2。', uncertainties: []}
 const strategy = {target_difficulty: '基础', selected_strategies: ['C'], core_knowledge: ['方程'], reason: '改变条件'}
 const generate = {question_text: '2x+1=5', answer: '2', explanation: '2x=4', applied_strategies: ['C'], generation_notes: ''}
+const CHECK_KEYS = ['mathematical_correctness', 'core_knowledge_consistency', 'question_type_consistency', 'key_ability_consistency', 'question_completeness', 'variation_effectiveness', 'difficulty_alignment']
+const passChecks = () => Object.fromEntries(CHECK_KEYS.map(k => [k, {status: 'pass', severity: 'none', issue: '', suggestion: ''}]))
 
 for (const fails of [0, 1, 3]) {
   test('连续失败 ' + fails + ' 次', async () => {
     let count = 0
     const output = await run({}, async n => {
       if (n != 'validate') return {analyze: analysis, strategy, generate}[n]
-      const checks = {}
-      for (const k of ['mathematical_correctness', 'core_knowledge_consistency', 'question_completeness', 'variation_effectiveness', 'difficulty_alignment']) {
-        checks[k] = {status: 'pass', severity: 'none', issue: '', suggestion: ''}
-      }
+      const checks = passChecks()
       if (count++ < fails) Object.assign(checks.mathematical_correctness, {status: 'fail', severity: 'critical'})
       return {checks, overall_result: 'pass', display_decision: 'display', failure_type: 'none', summary: ''}
     })
@@ -27,13 +26,7 @@ test('无法识别时暂停', async () => {
   assert.ok((await run({}, async () => ({...analysis, recognition_status: 'unreadable'}))).notice)
 })
 
-const passValidation = () => {
-  const checks = {}
-  for (const k of ['mathematical_correctness', 'core_knowledge_consistency', 'question_completeness', 'variation_effectiveness', 'difficulty_alignment']) {
-    checks[k] = {status: 'pass', severity: 'none', issue: '', suggestion: ''}
-  }
-  return {checks, overall_result: 'pass', display_decision: 'display', failure_type: 'none', summary: ''}
-}
+const passValidation = () => ({checks: passChecks(), overall_result: 'pass', display_decision: 'display', failure_type: 'none', summary: ''})
 
 test('传入有效 analysis 时复用并跳过 analyze 调用', async () => {
   const called = [], events = []
@@ -340,10 +333,7 @@ test('过程事件：记录节点重试、每轮决策与回退', async () => {
   const output = await run({text: '2x=4', requests: ['提高难度']}, async n => {
     if (n == 'generate') return ++generated == 1 ? {question_text: ''} : generate // 第一次 Schema 不通过，触发同节点重试
     if (n != 'validate') return {analyze: analysis, strategy, generate}[n]
-    const checks = {}
-    for (const k of ['mathematical_correctness', 'core_knowledge_consistency', 'question_completeness', 'variation_effectiveness', 'difficulty_alignment']) {
-      checks[k] = {status: 'pass', severity: 'none', issue: '', suggestion: ''}
-    }
+    const checks = passChecks()
     // 第 1 轮变式有效性不通过 → warn 且 redo；第 2 轮全通过
     const first = !events.some(e => e.type == 'decision')
     if (first) Object.assign(checks.variation_effectiveness, {status: 'fail', severity: 'minor'})
@@ -368,4 +358,52 @@ test('过程事件：记录节点重试、每轮决策与回退', async () => {
   assert.equal(events.filter(e => e.type == 'round:start').length, 2)
   assert.equal(events.filter(e => e.type == 'node:start' && e.node == 'strategy').length, 2) // 变式无效 → redo 重跑策略
   assert.equal(events.filter(e => e.type == 'retry')[0]?.redo, true)
+})
+
+test('策略 E 通过 Strategy 与 Generate Schema 校验', async () => {
+  const strategyE = {...strategy, selected_strategies: ['E']}
+  const generateE = {...generate, applied_strategies: ['E']}
+  const output = await run({text: '2x=4', analysis}, async n => {
+    if (n == 'strategy') return strategyE
+    if (n == 'generate') return generateE
+    return passValidation()
+  })
+  assert.deepEqual(output.strategy.selected_strategies, ['E'])
+  assert.deepEqual(output.question.applied_strategies, ['E'])
+})
+
+test('题型或关键考查能力不一致：拦截并重选策略', async () => {
+  const events = []
+  let validated = 0, strategies = 0
+  const output = await run({text: '2x=4', analysis}, async n => {
+    if (n == 'strategy') {
+      strategies++
+      return strategy
+    }
+    if (n == 'generate') return generate
+    if (validated++ === 0) {
+      const v = passValidation()
+      Object.assign(v.checks.question_type_consistency, {status: 'fail', severity: 'critical', issue: '把解方程改成了列方程应用题', suggestion: '保持解方程题型'})
+      Object.assign(v.checks.key_ability_consistency, {status: 'fail', severity: 'major', issue: '新增了列方程建模', suggestion: '保持去括号、移项、合并同类项能力'})
+      Object.assign(v, {overall_result: 'fail', display_decision: 'do_not_display', failure_type: 'question_type_deviation', summary: '题型偏离'})
+      return v
+    }
+    return passValidation()
+  }, () => {}, e => events.push(e))
+  assert.deepEqual(events.filter(e => e.type == 'decision').map(e => e.status), ['block', 'pass'])
+  assert.equal(events.find(e => e.type == 'retry').redo, true) // 题型/关键能力偏离 → 第 2 轮重选策略
+  assert.equal(strategies, 2)
+  assert.equal(output.question.question_text, '2x+1=5')
+})
+
+test('decision：题型/关键能力检查未通过或失败类型属于偏离时拦截', () => {
+  for (const key of ['question_type_consistency', 'key_ability_consistency']) {
+    const v = passValidation()
+    Object.assign(v.checks[key], {status: 'warning', severity: 'minor', issue: '偏离'})
+    assert.equal(decision(v), 'block')
+  }
+  for (const failureType of ['question_type_deviation', 'key_ability_deviation']) {
+    const v = {...passValidation(), failure_type: failureType}
+    assert.equal(decision(v), 'block')
+  }
 })

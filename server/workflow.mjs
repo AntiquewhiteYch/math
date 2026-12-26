@@ -2,7 +2,7 @@
  * 工作流关键位置索引（在文件内搜索方括号标记即可跳转）
  * [加载]   四个节点 + 意图识别（intent）的 Prompt / Schema / Ajv 校验器
  * [单节点] provider()：一次模型调用 = 执行一个节点的全部工作
- * [决策]   decision()：校验结果 → pass / warn / block 三档
+ * [决策]   decision()：校验结果 → pass / warn / block 三档；关键项含数学正确性、核心考点、题型、关键考查能力、题目完整性
  * [重试]   ask()：单节点 Schema 不通过或调用异常，最多再试 1 次
  * [复用]   调整时前端带回已有 analysis，校验通过则跳过 analyze 调用
  * [节点1]  原题识别与分析（唯一接收图片的节点）
@@ -55,13 +55,13 @@ export async function provider(n, data, image) {
 /** [决策] 根据校验结果决定：pass 通过 / warn 放行但提醒复核 / block 拦截 */
 export function decision(v) {
   const c = v.checks
-  // 任一关键项（数学正确性 / 核心考点一致性 / 题目完整性）未通过、出现 critical、或属于关键失败类型 → 拦截
+  // 任一关键项（数学正确性 / 核心考点一致性 / 题型一致性 / 关键考查能力一致性 / 题目完整性）未通过、出现 critical、或属于关键失败类型 → 拦截
   if (
-    [c.mathematical_correctness, c.core_knowledge_consistency, c.question_completeness].some(x => x.status != 'pass' || x.severity != 'none') ||
+    [c.mathematical_correctness, c.core_knowledge_consistency, c.question_type_consistency, c.key_ability_consistency, c.question_completeness].some(x => x.status != 'pass' || x.severity != 'none') ||
     Object.values(c).some(x => x.severity == 'critical') ||
-    ['mathematical_error', 'core_knowledge_deviation', 'incomplete_or_ambiguous'].includes(v.failure_type)
+    ['mathematical_error', 'core_knowledge_deviation', 'question_type_deviation', 'key_ability_deviation', 'incomplete_or_ambiguous'].includes(v.failure_type)
   ) return 'block'
-  // 五项全 pass、overall pass、display、failure_type=none → 通过
+  // 全部校验项 pass、overall pass、display、failure_type=none → 通过
   if (Object.values(c).every(x => x.status == 'pass' && x.severity == 'none') && v.overall_result == 'pass' && v.display_decision == 'display' && v.failure_type == 'none') return 'pass'
   // 仅变式有效性 / 难度合理性未通过，且失败类型属于这两类 → 放行但提醒复核；其余一律拦截
   return [c.variation_effectiveness, c.difficulty_alignment].some(x => x.status != 'pass') && ['none', 'variation_insufficient', 'difficulty_mismatch', 'multiple_issues'].includes(v.failure_type) ? 'warn' : 'block'
@@ -202,8 +202,8 @@ export async function run({text, image, requests = [], analysis: prior, feedback
       }
       // [回退] 未通过：把本轮校验结果记入 errors，带着历史错误进入下一轮
       context.errors.push(v)
-      // [回退] 第 2 次失败强制重选策略；核心考点偏离或变式无效也要重选策略，否则只做修正
-      redo = i === 1 || v.checks.core_knowledge_consistency.status != 'pass' || v.checks.variation_effectiveness.status != 'pass'
+      // [回退] 第 2 次失败强制重选策略；核心考点 / 题型 / 关键考查能力偏离或变式无效也要重选策略，否则只做修正
+      redo = i === 1 || ['core_knowledge_consistency', 'question_type_consistency', 'key_ability_consistency', 'variation_effectiveness'].some(k => v.checks[k].status != 'pass')
       if (i < 2) emit('retry', {round, nextRound: round + 1, redo, errors: context.errors.length})
     }
     // [兜底] 3 轮都没 pass：中间有过 warn 就退回最近一次 warn 那版（带提示展示）

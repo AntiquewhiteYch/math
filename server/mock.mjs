@@ -5,7 +5,7 @@ const analysis = {question_text: '2x=4', subject: '数学', recognition_status: 
 const strategy = {target_difficulty: '基础', selected_strategies: ['C'], core_knowledge: ['方程'], reason: '改变条件'}
 const generate = {question_text: '2x+1=5', answer: '2', explanation: '2x=4', applied_strategies: ['C'], generation_notes: ''}
 const checks = {}
-for (const k of ['mathematical_correctness', 'core_knowledge_consistency', 'question_completeness', 'variation_effectiveness', 'difficulty_alignment']) {
+for (const k of ['mathematical_correctness', 'core_knowledge_consistency', 'question_type_consistency', 'key_ability_consistency', 'question_completeness', 'variation_effectiveness', 'difficulty_alignment']) {
   checks[k] = {status: 'pass', severity: 'none', issue: '', suggestion: ''}
 }
 const validate = {checks, overall_result: 'pass', display_decision: 'display', failure_type: 'none', summary: '模拟校验'}

@@ -42,7 +42,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### 四节点（Prompt 与 Schema 是单一来源）
 
-`server/prompts/<n>.md` + `server/schemas/<n>.json`（核心四节点 `n` = `analyze / strategy / generate / validate`，外加 `intent` 节点：自由输入时判断意图并整理有效要求；没有自由输入但 `requests` ≥ 2 条时只整理要求）。`workflow.mjs` 启动时读入、Ajv 编译校验；`provider()` 把 prompt + 通用约束 + 序列化 Schema 拼成 system 消息，输入 JSON 放 user 消息。改 Prompt/Schema 只改这两处文件。
+`server/prompts/<n>.md` + `server/schemas/<n>.json`（核心四节点 `n` = `analyze / strategy / generate / validate`，外加 `intent` 节点：自由输入时判断意图并整理有效要求；没有自由输入但 `requests` ≥ 2 条时只整理要求）。`workflow.mjs` 启动时读入、Ajv 编译校验；`provider()` 把 prompt + 通用约束 + 序列化 Schema 拼成 system 消息，输入 JSON 放 user 消息。改 Prompt/Schema 只改这两处文件。变式策略枚举 `A–E`（A 改数字 / B 改场景 / C 改条件 / D 改切入点 / E 改数学表达结构）在 `strategy.json` 和 `generate.json` 同步；`strategy.md` 按题型限定适用范围并默认保持原题题型，`generate.md` 带 A–E 定义与执行规则（改枚举时同步 `scripts/logs.mjs` 的 `STRATEGY_NAMES`）。
 
 `workflow.mjs` 关键行为：
 
@@ -51,11 +51,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 3. **循环**：`strategy → generate → validate` 最多 3 轮（i = 0,1,2）。
    - `generate` 输入 `{analysis, requests, errors, strategy, previous, mode}`：只有第 1 轮且需要重选策略时 `mode='重新生成'`（`adjust` 时 `previous` 仅作参考）；其余轮次——修正轮、第 2 次失败后重选策略的第 3 轮、`fix_variant` 首轮——一律 `mode='修正'` 并带上一版 `previous`（即使第 3 轮重选了策略，也以上一版为基础按 errors 修正，避免丢掉接近正确的上一版、换一套数据重新踩坑）。
    - `errors` 逐轮累积未通过的校验结果，下游节点据此纠错。
-   - 下一轮是否重跑 `strategy`（`redo`）：第 2 轮失败（`i===1`），或 `core_knowledge_consistency` / `variation_effectiveness` 未 pass；否则沿用策略只做修正。
+   - 下一轮是否重跑 `strategy`（`redo`）：第 2 轮失败（`i===1`），或 `core_knowledge_consistency` / `question_type_consistency` / `key_ability_consistency` / `variation_effectiveness` 未 pass；否则沿用策略只做修正。
    - 第 3 轮仍 `warn` → 带提示放行；3 轮都没 `pass` 但中间出现过 `warn` → 退回最近一次 `warn` 那版的 `strategy/question` + 提示「后续尝试未通过，已回退到第 N 轮结果…」，emit `fallback {reason:'use_warn', round, errors}`；3 轮全是 `block` → 拦截，只返回 `{analysis, notice}`，不返回 `question`（emit `fallback {reason:'max_rounds', errors}`）。
 4. **decision(v)**（后端业务规则，比模型的 `display_decision` 更严）：
-   - `block`：关键三项 `mathematical_correctness` / `core_knowledge_consistency` / `question_completeness` 任一非 pass 或 severity 非 none；或任一 `critical`；或 `failure_type` ∈ {`mathematical_error`, `core_knowledge_deviation`, `incomplete_or_ambiguous`}。
-   - `pass`：五项全 `pass`+`none`，且 `overall_result=pass`、`display_decision=display`、`failure_type=none`。
+   - `block`：关键五项 `mathematical_correctness` / `core_knowledge_consistency` / `question_type_consistency` / `key_ability_consistency` / `question_completeness` 任一非 pass 或 severity 非 none；或任一 `critical`；或 `failure_type` ∈ {`mathematical_error`, `core_knowledge_deviation`, `question_type_deviation`, `key_ability_deviation`, `incomplete_or_ambiguous`}。
+   - `pass`：七项全 `pass`+`none`，且 `overall_result=pass`、`display_decision=display`、`failure_type=none`。
    - `warn`：`variation_effectiveness` 或 `difficulty_alignment` 未 pass，且 `failure_type` ∈ {`none`, `variation_insufficient`, `difficulty_mismatch`, `multiple_issues`}；其余 `block`。
 5. **教师要求**：前端把每次调整（快捷按钮「换个场景/提高难度/恢复基础」调 `go(r, 'preset')`，自定义输入调 `go(r, 'free')`）合并进 `task.requests`：`nextRequests()` 快捷按钮按槽位覆盖（提高难度/恢复基础互斥、换个场景覆盖）、自由输入追加（连续重复不记）、最多保留最近 6 条（DEMO 模式仍简单累加）。请求带 `analysis`（已有原题分析）、`feedbackKind`（`preset`/`free`）、`previous`（`{strategy, question}` 上一版结果）。服务端 `intent` 节点整理出的有效要求（见下条）作为后续节点使用的 requests，并通过结果 `requests` 字段返回；前端非 clarify 时把它存回 `task.requests`（下次在这份不矛盾列表上追加）。服务端复用 analysis 后重跑 `strategy → generate → validate`（首次生成或原题变化才跑 analyze）；`adjust` 第一轮把上一版题目作为 `previous` 参考传入 `generate`（`mode` 仍为 `重新生成`，见 `generate.md` 第 7 条）。`reset()`（清空重来/载入示例）清空 `requests` 与 `result`。
 6. **意图路由与要求整理**：满足任一条件调用 `intent` 节点（`intent.md`/`intent.json`，输出 `intent` + `effective_requests`）：①`feedbackKind='free'` 且 `requests` 非空 → 判断意图并整理要求；②没有自由输入但 `requests` ≥ 2 条 → 只整理要求（输入 `latest: null`，不采用模型给的 intent，`source` 仍为 `preset`/`default`）；只有 1 条时不调用。`effective_requests` 规则：按时间从旧到新、同一维度冲突以最新为准删旧的、不冲突的保留原话（快捷按钮原文不改写）、上限 6 条；`fix_original`/`unclear` 的最新反馈不放入，更早的"指出错误"类反馈不保留（最新的 `fix_variant` 保留）。结果 emit `intent {intent, source: model|preset|default|fallback|none, reason, classified?, effective?}`（`effective` 仅在与原始 requests 不同时带）。`effective_requests` 仅在 `length <= requests.length` 时采用并替换后续 `strategy/generate/validate` 的 `requests`（`fix_original` 重新分析仍用原始最新反馈）；调用失败时退回原始 requests（自由输入时 `source='fallback'`）。意图分支：
@@ -92,4 +92,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - 未接真实模型评测；无几何图绘制；无节点级中断续跑；无跨轮结构化纠错库（历史纠错靠 `previous` / `errors` 传给模型）；仅本机使用，公网部署前需加访问控制、用量限制、数据保护。
 - 真实调用会把题目（含图片）发到所配置的服务，只用脱敏题；`.env` 不进 git。
-- 测试只覆盖 `decision` 的数学失败路径（0/1/3 次失败）与 `chat()` 的请求格式/异常；改 `decision()` 或循环逻辑时在 `server/workflow.test.mjs` 用 `run({}, 假call)` 补用例（无需网络）。
+- 测试覆盖 `decision` 的数学失败路径（0/1/3 次失败）、题型/关键考查能力偏离的拦截与重选策略、策略 E 的 Schema 校验等；改 `decision()` 或循环逻辑时在 `server/workflow.test.mjs` 用 `run({}, 假call)` 补用例（无需网络）。
