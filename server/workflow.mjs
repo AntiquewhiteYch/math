@@ -64,8 +64,9 @@ export function decision(v) {
   return [c.variation_effectiveness, c.difficulty_alignment].some(x => x.status != 'pass') && ['none', 'variation_insufficient', 'difficulty_mismatch', 'multiple_issues'].includes(v.failure_type) ? 'warn' : 'block'
 }
 
-/** 完整流程：分析 → 策略 → 生成 → 校验，最多 3 轮。onEvent 记录全过程事件（每节点尝试、每轮决策、重试/回退、异常），默认不记录 */
-export async function run({text, image, requests = []}, call = provider, progress = () => {}, onEvent = () => {}) {
+/** 完整流程：分析 → 策略 → 生成 → 校验，最多 3 轮。onEvent 记录全过程事件（每节点尝试、每轮决策、重试/回退、异常），默认不记录。
+ *  传入有效 analysis（前端带回的已有原题分析）时跳过 analyze 调用直接复用，其余流程不变 */
+export async function run({text, image, requests = [], analysis: prior}, call = provider, progress = () => {}, onEvent = () => {}) {
   const emit = (type, data = {}) => {
     try { onEvent({type, ...data}) } catch {}
   }
@@ -75,7 +76,9 @@ export async function run({text, image, requests = []}, call = provider, progres
     emit('run:end', {ms: Date.now() - started, result})
     return result
   }
-  emit('run:start', {input: {text, requests, image: imgMeta(image)}})
+  // 复用条件：通过 analyze Schema 校验，且识别完整、有题干、有核心考点；不合法就回退到重新分析
+  const reuse = prior && nodes.analyze.check(prior) && prior.recognition_status == 'complete' && prior.question_text.trim() && prior.core_knowledge.length ? prior : null
+  emit('run:start', {input: {text, requests, image: imgMeta(image), ...(reuse ? {reusedAnalysis: true} : {})}})
   try {
     // [重试] 单节点调用：Schema 不通过或调用异常时最多重试一次（共 2 次机会），仍失败则抛错
     async function ask(n, d, img, round = null) {
@@ -102,12 +105,17 @@ export async function run({text, image, requests = []}, call = provider, progres
         if (i) throw Error(n + ' 节点异常，请重试。' + (e.message.startsWith('模型请求') ? e.message : ''))
       }
     }
-    // [节点1] 原题识别与分析：图片只在这里传给模型，后续节点只用识别出的文本
-    const analysis = await ask('analyze', {text}, image)
-    // [节点1] 识别不完整 / 没有题目 / 没有核心考点 → 直接停止，要求教师修正原题
-    if (analysis.recognition_status != 'complete' || !analysis.question_text.trim() || !analysis.core_knowledge.length) {
-      emit('stop', {reason: 'recognition_incomplete', analysis})
-      return finish({analysis, notice: '请修正原题后再提交。' + analysis.uncertainties.join(' ')})
+    // [节点1] 原题识别与分析：图片只在这里传给模型，后续节点只用识别出的文本；调整要求等场景直接复用带回的 analysis
+    let analysis = reuse
+    if (analysis) {
+      emit('analysis:reused', {output: analysis})
+    } else {
+      analysis = await ask('analyze', {text}, image)
+      // [节点1] 识别不完整 / 没有题目 / 没有核心考点 → 直接停止，要求教师修正原题
+      if (analysis.recognition_status != 'complete' || !analysis.question_text.trim() || !analysis.core_knowledge.length) {
+        emit('stop', {reason: 'recognition_incomplete', analysis})
+        return finish({analysis, notice: '请修正原题后再提交。' + analysis.uncertainties.join(' ')})
+      }
     }
     // 后续三个节点共享的上下文：原题分析 + 教师累计要求 + 本轮内纠错记录（校验失败结果）
     const context = {analysis, requests, errors: []}

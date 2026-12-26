@@ -196,7 +196,7 @@ function printSummary(list) {
   const out = outcomeOf(list)
   const rounds = buildRounds(list)
   console.log(bold(`run ${list[0].runId}`))
-  console.log(`时间：${fmtTime(start.ts)}${end ? '  ·  耗时 ' + (end.ms / 1000).toFixed(1) + 's' : ''}  ·  ${rounds.length} 轮  ·  ${out.icon} ${out.text}`)
+  console.log(`时间：${fmtTime(start.ts)}${end ? '  ·  耗时 ' + (end.ms / 1000).toFixed(1) + 's' : ''}  ·  ${rounds.length} 轮  ·  ${out.icon} ${out.text}${start?.input?.reusedAnalysis ? '  ·  复用分析' : ''}`)
   if (start?.input?.text) console.log('原题：' + start.input.text)
   if (start?.input?.requests?.length) console.log('教师要求：' + start.input.requests.join(' / '))
   if (start?.input?.image) console.log(`图片：${start.input.image.mime || 'image'} ${start.input.image.chars} 字符`)
@@ -260,6 +260,10 @@ function printDetail(list) {
     const tag = e.round ? ` 第${e.round}轮` : ''
     if (e.type === 'stage') {
       if (verbose) console.log(dim('· ' + e.stage))
+    } else if (e.type === 'analysis:reused') {
+      console.log(`\n▶ ${bold('analyze')} ${dim('（复用上次分析，未调用模型）')}`)
+      console.log(formatOutput('analyze', e.output))
+      if (verbose) console.log(dim(showJSON(e.output)))
     } else if (e.type === 'round:start') {
       const kind = e.round === 1 ? '首次选策略' : e.redo ? '重选策略' : '沿用策略，修正上一版'
       console.log('\n' + bold(`── 第 ${e.round} 轮（${kind}）──`))

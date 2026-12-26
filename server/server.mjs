@@ -55,7 +55,7 @@ createServer(async (req, res) => {
         raw += part
         if (raw.length > 6500000) throw Error('图片过大')
       }
-      const {text, image, requests} = JSON.parse(raw)
+      const {text, image, requests, analysis} = JSON.parse(raw)
       if (image && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) throw Error('请换用 JPG、PNG 或 WebP')
       if (
         typeof text !== 'string' ||
@@ -65,10 +65,12 @@ createServer(async (req, res) => {
         requests.length > 50 ||
         requests.some(v => typeof v !== 'string' || v.length > 2000)
       ) return send({error: '请检查题目或调整要求长度'})
+      // 前端带回的已有分析：只接受普通对象，具体是否可用由 workflow 按 analyze Schema 校验，不合法会回退重新分析
+      const priorAnalysis = analysis && typeof analysis === 'object' && !Array.isArray(analysis) ? analysis : undefined
       stream = req.headers.accept === 'application/x-ndjson'
       if (stream) res.writeHead(200, {'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
       // [工作流入口] 校验通过后交给 run()；stream 模式下把阶段进度逐行推给前端，全过程事件写入日志
-      return send(await run({text, image, requests}, undefined, stage => {
+      return send(await run({text, image, requests, analysis: priorAnalysis}, undefined, stage => {
         log({type: 'stage', stage})
         if (stream) res.write(JSON.stringify({stage}) + '\n')
       }, log))

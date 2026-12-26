@@ -152,7 +152,8 @@ function App() {
     try {
       if (!DEMO && !live) throw Error('未配置模型，请在 .env 配置 MODEL_KEY 并重启服务。')
       // 已识别过图片：后续调整用识别出的文本，不重复上传图片；页面上的原图和输入框保持用户输入的样子
-      const result = DEMO ? demo(data) : await submit({text: task.recognized || task.text, image: task.recognized ? '' : image, requests: data.requests}, setStage)
+      // 带上已有的原题分析：调整要求/重新生成时服务端直接复用，跳过 analyze 调用（原题变了会重置 task.result，自然重新分析）
+      const result = DEMO ? demo(data) : await submit({text: task.recognized || task.text, image: task.recognized ? '' : image, requests: data.requests, analysis: task.result?.analysis}, setStage)
       if (result.error) throw Error(result.error)
       // 识别结果只记在 task.recognized 供后续提交使用，不改输入框文本、不移除图片预览
       const recognized = result.analysis.recognition_status === 'complete' && result.analysis.question_text ? result.analysis.question_text : task.recognized

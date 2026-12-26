@@ -46,7 +46,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `workflow.mjs` 关键行为：
 
 1. **ask()**：单节点 Schema 不通过或调用异常，最多再试 1 次（共 2 次）；仍失败抛 `"<节点> 节点异常…"`。
-2. **节点 1 analyze**：唯一接收图片的节点（走 `VISION_MODEL`）；后续节点只吃识别出的文本。`recognition_status != 'complete'`、题干为空或无 `core_knowledge` → 立即返回 `{analysis, notice}`。
+2. **节点 1 analyze**：唯一接收图片的节点（走 `VISION_MODEL`）；后续节点只吃识别出的文本。`run()` 若收到前端带回的有效 `analysis`（通过 analyze Schema 校验，且 `recognition_status=complete`、题干非空、`core_knowledge` 非空）→ 直接复用并 emit `analysis:reused`，不调用模型；不合法/未传则调用 analyze，若 `recognition_status != 'complete'`、题干为空或无 `core_knowledge` → 立即返回 `{analysis, notice}`。
 3. **循环**：`strategy → generate → validate` 最多 3 轮（i = 0,1,2）。
    - `generate` 输入 `{analysis, requests, errors, strategy, previous, mode}`：首轮 `mode='重新生成'`，修正轮 `mode='修正'` 并带上一版 `previous`。
    - `errors` 逐轮累积未通过的校验结果，下游节点据此纠错。
@@ -56,7 +56,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
    - `block`：关键三项 `mathematical_correctness` / `core_knowledge_consistency` / `question_completeness` 任一非 pass 或 severity 非 none；或任一 `critical`；或 `failure_type` ∈ {`mathematical_error`, `core_knowledge_deviation`, `incomplete_or_ambiguous`}。
    - `pass`：五项全 `pass`+`none`，且 `overall_result=pass`、`display_decision=display`、`failure_type=none`。
    - `warn`：`variation_effectiveness` 或 `difficulty_alignment` 未 pass，且 `failure_type` ∈ {`none`, `variation_insufficient`, `difficulty_mismatch`, `multiple_issues`}；其余 `block`。
-5. **教师要求**：前端把每次调整（快捷按钮「换个场景/提高难度/恢复基础」或自定义输入）追加进 `task.requests`，**每次调整重跑全部四节点**；不做设计文档里的反馈路由、节点级续跑、持久纠错库，冲突以最新为准靠模型理解。`reset()`（清空重来/载入示例）清空 `requests` 与 `result`。
+5. **教师要求**：前端把每次调整（快捷按钮「换个场景/提高难度/恢复基础」或自定义输入）追加进 `task.requests`，请求带上已有 `task.result.analysis`；服务端复用 analysis 后重跑 `strategy → generate → validate`（首次生成或原题变化才跑 analyze）。仍不做设计文档里的反馈路由（按反馈类型决定是否跳过 strategy）、节点级续跑、持久纠错库（跨请求的 errors），冲突以最新为准靠模型理解。`reset()`（清空重来/载入示例）清空 `requests` 与 `result`。
 6. **onEvent**：`run(input, call, progress, onEvent)` 第 4 个可选参数，默认为空函数；在所有关键位置 emit 结构化事件（见「过程日志」），测试也用它验证流程。
 
 ### 模型调用 `server/deepseek.mjs`
@@ -68,8 +68,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### 服务端 `server/server.mjs`
 
 - 只监听 `127.0.0.1:${PORT:-3000}`（`PORT` 环境变量可改，用于避开已占用的端口）。`GET /api/variant-tasks` 返回 `{live, mock}`（`mock` = `LOCAL_FIXTURE==='1'`，由 `server/local.mjs` 设置）。非 live 的 POST 返回 `{error:'请先配置模型'}`。
-- 过程日志：每次 POST 生成一个 `runId`，把全过程事件追加到 `logs/runs.jsonl`（JSONL，一行一个事件 `{ts, runId, seq, type, ...}`，`logs/` 已 gitignore，仅在服务端，不返回前端）。事件类型：`run:start`（输入 text/requests、图片只记 chars/mime）、`stage`（推给前端的进度文案）、`round:start`（round 从 1 起、redo）、`node:start` / `node:end`（node、round、attempt 1-2、输入、输出、耗时 ms、`ok`、`schemaErrors` 或 `error`，原始返回不是合法 JSON 时额外带 `raw`；调用抛错和 Schema 不通过都会各记一条 `node:end`）、`decision`（round、status、完整校验输出）、`retry`（nextRound、redo、errors 数）、`stop`（识别不完整）、`fallback`（3 轮兜底）、`run:end`（总耗时 + 最终结果）、`run:error`（异常）、`request:error`（HTTP 层原始异常 + stack，前端看不到的细节在这里）。按 `runId` 过滤即可还原一次完整请求（含每一轮、每次重试）。
-- POST 校验：Content-Type 为 JSON；请求体 ≤ 6,500,000 字符（超了 `throw '图片过大'`）；`text` ≤ 20000 且 text/image 至少有一个；`image` 必须匹配 `data:image/(png|jpeg|webp);base64,...`；`requests` ≤ 50 条且每条 ≤ 2000 字符。
+- 过程日志：每次 POST 生成一个 `runId`，把全过程事件追加到 `logs/runs.jsonl`（JSONL，一行一个事件 `{ts, runId, seq, type, ...}`，`logs/` 已 gitignore，仅在服务端，不返回前端）。事件类型：`run:start`（输入 text/requests、图片只记 chars/mime，复用分析时带 `reusedAnalysis: true`）、`stage`（推给前端的进度文案）、`analysis:reused`（复用了哪份原题分析，含 `output`）、`round:start`（round 从 1 起、redo）、`node:start` / `node:end`（node、round、attempt 1-2、输入、输出、耗时 ms、`ok`、`schemaErrors` 或 `error`，原始返回不是合法 JSON 时额外带 `raw`；调用抛错和 Schema 不通过都会各记一条 `node:end`）、`decision`（round、status、完整校验输出）、`retry`（nextRound、redo、errors 数）、`stop`（识别不完整）、`fallback`（3 轮兜底）、`run:end`（总耗时 + 最终结果）、`run:error`（异常）、`request:error`（HTTP 层原始异常 + stack，前端看不到的细节在这里）。按 `runId` 过滤即可还原一次完整请求（含每一轮、每次重试）。
+- POST 校验：Content-Type 为 JSON；请求体 ≤ 6,500,000 字符（超了 `throw '图片过大'`）；`text` ≤ 20000 且 text/image 至少有一个；`image` 必须匹配 `data:image/(png|jpeg|webp);base64,...`；`requests` ≤ 50 条且每条 ≤ 2000 字符；可选 `analysis`（前端带回的已有分析，只接受普通对象，具体是否复用由 `workflow.mjs` 按 analyze Schema 校验，不合法回退重新分析）。
 - 其余路径只放行 `/`、`/index.html`、`/assets/*`，从 `dist/` 读取。
 - 注意：catch 里**只有 message 含“节点”的错误会原样返回**，其他异常（包括上面校验 throw 的中文提示）都变成「请求失败，请检查输入和图片大小。」；错误响应 HTTP 仍是 200，前端靠 `result.error` 识别。
 

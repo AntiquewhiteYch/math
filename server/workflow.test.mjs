@@ -27,6 +27,49 @@ test('无法识别时暂停', async () => {
   assert.ok((await run({}, async () => ({...analysis, recognition_status: 'unreadable'}))).notice)
 })
 
+const passValidation = () => {
+  const checks = {}
+  for (const k of ['mathematical_correctness', 'core_knowledge_consistency', 'question_completeness', 'variation_effectiveness', 'difficulty_alignment']) {
+    checks[k] = {status: 'pass', severity: 'none', issue: '', suggestion: ''}
+  }
+  return {checks, overall_result: 'pass', display_decision: 'display', failure_type: 'none', summary: ''}
+}
+
+test('传入有效 analysis 时复用并跳过 analyze 调用', async () => {
+  const called = [], events = []
+  const output = await run({text: '2x=4', requests: ['提高难度'], analysis}, async n => {
+    called.push(n)
+    if (n == 'strategy') return strategy
+    if (n == 'generate') return generate
+    return passValidation()
+  }, () => {}, e => events.push(e))
+  assert.deepEqual(called, ['strategy', 'generate', 'validate'])
+  assert.deepEqual(output.analysis, analysis)
+  assert.equal(events[0].input.reusedAnalysis, true)
+  assert.deepEqual(events.find(e => e.type == 'analysis:reused').output, analysis)
+  assert.equal(events.some(e => e.type == 'node:start' && e.node == 'analyze'), false)
+})
+
+test('analysis 无效或不完整时回退重新分析', async () => {
+  const badList = [
+    {...analysis, question_text: ''},          // 结构合法但题干为空
+    {...analysis, recognition_status: 'partial'}, // 结构合法但识别不完整
+    {...analysis, extra: 1},                    // 不符合 Schema（additionalProperties: false）
+    null
+  ]
+  for (const bad of badList) {
+    const called = []
+    await run({text: '2x=4', analysis: bad}, async n => {
+      called.push(n)
+      if (n == 'analyze') return analysis
+      if (n == 'strategy') return strategy
+      if (n == 'generate') return generate
+      return passValidation()
+    })
+    assert.equal(called[0], 'analyze')
+  }
+})
+
 test('过程事件：记录节点重试、每轮决策与回退', async () => {
   const events = []
   let generated = 0
