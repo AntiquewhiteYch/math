@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {run, decision} from './workflow.mjs'
 
-const analysis = {question_text: '2x=4', subject: '数学', recognition_status: 'complete', grade: null, question_type: null, core_knowledge: ['方程'], auxiliary_knowledge: [], solution_approach: '两边同除以 2', original_answer: 'x=2', difficulty: '基础', original_explanation: '两边同除以 2，得 x=2。', uncertainties: []}
+const analysis = {question_text: '2x=4', subject: '数学', recognition_status: 'complete', grade: null, question_type: null, core_knowledge: ['方程'], auxiliary_knowledge: [], solution_approach: '两边同除以 2', original_answer: 'x=2', difficulty: '基础', original_explanation: '两边同除以 2，得 x=2。', uncertainties: [], needs_image: false, figure_note: ''}
 const strategy = {target_difficulty: '基础', selected_strategies: ['C'], core_knowledge: ['方程'], reason: '改变条件'}
 const generate = {question_text: '2x+1=5', answer: '2', explanation: '2x=4', applied_strategies: ['C'], generation_notes: ''}
 const CHECK_KEYS = ['mathematical_correctness', 'core_knowledge_consistency', 'question_type_consistency', 'key_ability_consistency', 'question_completeness', 'variation_effectiveness', 'difficulty_alignment']
@@ -423,6 +423,100 @@ test('题型或关键考查能力不一致：拦截并重选策略', async () =>
   assert.equal(events.find(e => e.type == 'retry').redo, true) // 题型/关键能力偏离 → 第 2 轮重选策略
   assert.equal(strategies, 2)
   assert.equal(output.question.question_text, '2x+1=5')
+})
+
+// —— 生图分支（analysis.needs_image=true 时策略选一次后进入独立生图流程） ——
+const imageAnalysis = {...analysis, needs_image: true, figure_note: '直角三角形 ABC，直角在 C，直角边 3 和 4'}
+const IMG_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200" width="300" height="200"><text x="10" y="20">A</text></svg>'
+const imageQuestion = {
+  presentation: 'image_with_text',
+  question_text: '如图，Rt△ABC 中，∠C=90°，AC=6，BC=8，求 AB。',
+  figure: {kind: 'svg', svg: IMG_SVG, description: '直角三角形，直角在 C，直角边 6 和 8'},
+  answer: '10',
+  explanation: '由勾股定理 AB=√(6²+8²)=10。',
+  applied_strategies: ['A'],
+  generation_notes: '直角边改为 6 和 8'
+}
+const imageChecks = () => ({checks: Object.fromEntries(['overall_coherence', 'figure_text_consistency', 'solvability', 'requirement_alignment', 'variation_effectiveness'].map(k => [k, {status: 'pass', issue: '', suggestion: ''}])), overall_result: 'pass', summary: '整体通过'})
+
+test('生图题：策略选一次后进入独立生图流程，文本生成/校验不参与', async () => {
+  const called = [], events = []
+  const output = await run({text: '2x=4', analysis: imageAnalysis}, async n => {
+    called.push(n)
+    if (n == 'strategy') return strategy
+    if (n == 'image_generate') return imageQuestion
+    if (n == 'image_validate') return imageChecks()
+    throw Error('不应调用 ' + n)
+  }, () => {}, e => events.push(e))
+  assert.deepEqual(called, ['strategy', 'image_generate', 'image_validate'])
+  assert.equal(output.question.figure.kind, 'svg')
+  assert.equal(output.notice, '')
+  assert.equal(events.filter(e => e.type == 'round:start')[0].image, true)
+  assert.ok(events.some(e => e.type == 'image:start'))
+  assert.equal(events.at(-1).type, 'run:end')
+})
+
+test('生图题 fix_variant：复用上一版生图题目与策略，首轮 mode=修正且跳过 strategy', async () => {
+  const called = [], seen = {}
+  const output = await run({text: '2x=4', requests: ['图上数字错了'], analysis: imageAnalysis, feedbackKind: 'free', previous: {strategy, question: imageQuestion}}, async (n, d) => {
+    called.push(n)
+    if (n == 'intent') return {intent: 'fix_variant', reason: '指出图上数字错', effective_requests: ['图上数字错了']}
+    if (n == 'image_generate') {
+      seen.mode = d.mode
+      seen.previous = d.previous
+      seen.strategy = d.strategy
+      return {...imageQuestion, question_text: '…'}
+    }
+    if (n == 'image_validate') return imageChecks()
+    throw Error('不应调用 ' + n)
+  }, () => {})
+  assert.deepEqual(called, ['intent', 'image_generate', 'image_validate'])
+  assert.equal(seen.mode, '修正')
+  assert.deepEqual(seen.previous, imageQuestion)
+  assert.deepEqual(seen.strategy, strategy)
+  assert.equal(output.question.question_text, '…')
+})
+
+test('生图题 adjust：mode=重新生成，上一版生图题目仅作参考', async () => {
+  const seen = {}
+  await run({text: '2x=4', requests: ['换个场景'], analysis: imageAnalysis, feedbackKind: 'preset', previous: {strategy, question: imageQuestion}}, async (n, d) => {
+    if (n == 'strategy') return strategy
+    if (n == 'image_generate') {
+      seen.mode = d.mode
+      seen.previous = d.previous
+      return imageQuestion
+    }
+    return imageChecks()
+  }, () => {})
+  assert.equal(seen.mode, '重新生成')
+  assert.deepEqual(seen.previous, imageQuestion)
+})
+
+test('生图题 3 次整体校验不通过：整单抛错（含「节点」字样，服务端原样返回）', async () => {
+  await assert.rejects(
+    run({text: '2x=4', analysis: imageAnalysis}, async n => {
+      if (n == 'strategy') return strategy
+      if (n == 'image_generate') return imageQuestion
+      const v = imageChecks()
+      v.checks.figure_text_consistency = {status: 'fail', issue: '图文矛盾', suggestion: ''}
+      v.overall_result = 'fail'
+      return v
+    }, () => {}),
+    /生图生成 节点异常/
+  )
+})
+
+test('上一版是文本题而本次分析判定 needs_image 时，不把文本题当生图 previous', async () => {
+  const seen = {}
+  await run({text: '2x=4', requests: ['换个场景'], analysis: imageAnalysis, feedbackKind: 'preset', previous: {strategy, question: generate}}, async (n, d) => {
+    if (n == 'strategy') return strategy
+    if (n == 'image_generate') {
+      seen.previous = d.previous
+      return imageQuestion
+    }
+    return imageChecks()
+  }, () => {})
+  assert.equal(seen.previous, null)
 })
 
 test('decision：题型/关键能力检查未通过或失败类型属于偏离时拦截', () => {

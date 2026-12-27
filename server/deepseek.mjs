@@ -26,6 +26,9 @@ export function modelConfig(env = process.env) {
     key: env.MODEL_KEY || env.DEEPSEEK_API_KEY || '',
     model,
     visionModel: env.VISION_MODEL || model, // 视觉模型留空时复用 MODEL_NAME
+    // 生图生成节点专用模型（可选，如 deepseek-v4-pro）：留空时走默认选择。
+    // 注意：不传图给该模型（v4-pro 不支持图片输入），原题图形信息靠分析节点的文字描述。
+    imageGenerateModel: env.IMAGE_GENERATE_MODEL || '',
     thinking: env.MODEL_THINKING === 'enabled', // 默认关闭思考：更快更省；设 enabled 开启
     timeoutMs: Number(env.MODEL_TIMEOUT_MS) || DEFAULTS.timeoutMs
   }
@@ -36,26 +39,30 @@ export function isConfigured(env = process.env) {
   return !!modelConfig(env).key
 }
 
-/** [模型调用] 发一次 Chat Completions 请求，返回 choices[0].message.content 文本（要求是 JSON） */
-export async function chat(messages, {image = false, env = process.env} = {}) {
+/** [模型调用] 发一次 Chat Completions 请求，返回 choices[0].message.content 文本（要求是 JSON）。
+ *  model 参数可覆盖单次调用的模型（如生图生成节点用 IMAGE_GENERATE_MODEL）；留空时按是否带图选视觉模型/文本模型。
+ *  thinking / timeoutMs 可按单次调用覆盖（如生图分支固定开思考并放宽超时）；不传时用 modelConfig 的全局值 */
+export async function chat(messages, {image = false, env = process.env, model = '', thinking, timeoutMs} = {}) {
   const cfg = modelConfig(env)
   if (!cfg.key) throw Error('模型请求失败：未配置 MODEL_KEY')
+  const useThinking = thinking ?? cfg.thinking
+  const timeout = timeoutMs ?? cfg.timeoutMs
   let res
   try {
     res = await fetch(cfg.url, {
       method: 'POST',
-      signal: AbortSignal.timeout(cfg.timeoutMs),
+      signal: AbortSignal.timeout(timeout),
       headers: {Authorization: 'Bearer ' + cfg.key, 'Content-Type': 'application/json'},
       body: JSON.stringify({
-        model: image ? cfg.visionModel : cfg.model,
+        model: model || (image ? cfg.visionModel : cfg.model),
         messages,
         stream: false,
         response_format: {type: 'json_object'}, // JSON 模式：prompt 里必须带 JSON 字样和格式说明
-        thinking: {type: cfg.thinking ? 'enabled' : 'disabled'}
+        thinking: {type: useThinking ? 'enabled' : 'disabled'}
       })
     })
   } catch (e) {
-    if (e.name === 'TimeoutError') throw Error('模型请求超时（' + Math.round(cfg.timeoutMs / 1000) + ' 秒）')
+    if (e.name === 'TimeoutError') throw Error('模型请求超时（' + Math.round(timeout / 1000) + ' 秒）')
     throw Error('模型请求失败：' + (e.cause?.code || e.message))
   }
   if (!res.ok) {

@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImageVariantQuestion",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "presentation": {
+      "type": "string",
+      "enum": [
+        "image_only",
+        "image_with_text"
+      ],
+      "description": "呈现形式：image_only 题目信息全部在图里、不需要额外文字；image_with_text 图 + 题干文字配合"
+    },
+    "question_text": {
+      "type": "string",
+      "description": "image_with_text 时的完整题干文字（引用图中标注，如图中 ∠A、AB=8；不重复图内已标的信息）；image_only 时为空字符串"
+    },
+    "figure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "svg",
+          "description": "配图形式：本版固定 svg（结构化渲染留后续扩展）"
+        },
+        "svg": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40000,
+          "pattern": "^<svg[\\s>]",
+          "description": "完整 SVG 代码：一个 <svg> 元素，带 xmlns、viewBox、width、height；无外部引用、无脚本"
+        },
+        "description": {
+          "type": "string",
+          "description": "配图的简要文字说明（画了什么、关键标注），供校验与展示使用"
+        }
+      },
+      "required": [
+        "kind",
+        "svg",
+        "description"
+      ]
+    },
+    "answer": {
+      "type": "string",
+      "minLength": 1,
+      "description": "标准答案（必须与 explanation 的最终结果一致）"
+    },
+    "explanation": {
+      "type": "string",
+      "minLength": 1,
+      "description": "解题过程和解析（先写完整解析，再按解析最终结果填写 answer）"
+    },
+    "applied_strategies": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "E"
+        ]
+      },
+      "description": "实际采用的变式策略"
+    },
+    "generation_notes": {
+      "type": "string",
+      "description": "简要说明题目变化点和配图要点"
+    }
+  },
+  "required": [
+    "presentation",
+    "question_text",
+    "figure",
+    "answer",
+    "explanation",
+    "applied_strategies",
+    "generation_notes"
+  ]
+}

@@ -24,6 +24,8 @@ input {border: none; min-width: 0; flex: 1}
 
 /* ---------- 内容区 ---------- */
 img {width: 100%}
+.figure {margin: 14px 0; text-align: center}
+.figure img {max-width: 100%; width: auto; height: auto; background: white; border: 1px solid #dce4df; border-radius: 8px}
 center {padding: 85px 0}
 em {display: block; font: italic 44px Georgia; color: #87afa3; margin-bottom: 20px}
 aside, details, summary {background: #f1f6f4}

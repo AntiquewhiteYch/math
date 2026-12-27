@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react'
+import React, {useEffect, useMemo, useState} from 'react'
 import {MathText} from './MathText'
 import {demo, sample} from './demo'
 import {submit} from './api'
@@ -6,6 +6,13 @@ import type {TaskState} from './types'
 
 // 只有 pnpm demo（vite --mode demo）走本地演示；pnpm start / dev / build 下为 false，走正常模型流程
 const DEMO = import.meta.env.MODE === 'demo'
+
+/** 变式题配图：模型生成的 SVG 通过 blob URL 放进 <img> 展示（SVG 内的脚本不会执行）；服务端已清洗过一次 */
+function Figure({svg, description}: {svg: string, description: string}) {
+  const url = useMemo(() => URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'})), [svg])
+  useEffect(() => () => URL.revokeObjectURL(url), [url])
+  return <figure className="figure"><img src={url} alt={description || '变式题配图'} draggable={false}/></figure>
+}
 
 /** 初始任务状态（演示模式默认填入示例题，正常模式留空） */
 const init: TaskState = {text: DEMO ? sample : '', requests: [], result: null}
@@ -253,6 +260,7 @@ function App() {
               {reading ? '正在处理图片…' : busy ? stage + '…' : DEMO && image ? '演示模式仅支持图片预览' : !DEMO && !live ? '请先配置模型' : '生成一道变式题　→'}
             </button>
             {busy && <progress aria-label={stage}/>}
+            {busy && stage.includes('配图') && <p>这道题需要配图，生成会慢一些，请耐心等待，不要关闭页面。</p>}
             {msg && <p role="alert">{msg}</p>}
             {a && <p><MathText s={`${a.grade ?? ''}　${a.core_knowledge.join(' · ')}`}/></p>}
             {a?.original_answer && <aside><b>原题答案</b><br/><MathText s={a.original_answer}/></aside>}
@@ -266,8 +274,10 @@ function App() {
             {notice && <p role="alert"><MathText s={notice}/></p>}
             {q ? (
               <>
-                <h3><MathText s={q.question_text}/></h3>
-                <details key={q.question_text}>
+                {/* 纯图题（image_only）没有题干文字，只显示配图 */}
+                {q.question_text && <h3><MathText s={q.question_text}/></h3>}
+                {q.figure?.svg && <Figure svg={q.figure.svg} description={q.figure.description || ''}/>}
+                <details key={(q.question_text || '') + (q.figure?.svg || '').slice(0, 200)}>
                   <summary>查看答案与解析</summary>
                   <h3><MathText s={q.answer}/></h3>
                   <MathText s={q.explanation}/>

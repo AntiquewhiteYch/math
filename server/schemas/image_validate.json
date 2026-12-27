@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImageQuestionValidation",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "overall_coherence": {
+          "$ref": "#/$defs/checkItem",
+          "description": "整体通顺：题、图、答案、解析作为一个整体，正常人一眼看去通不通顺、对不对"
+        },
+        "figure_text_consistency": {
+          "$ref": "#/$defs/checkItem",
+          "description": "图文一致：图上的标注、数值与题干和答案一致；图清晰可读、关键标注不缺失不错位"
+        },
+        "solvability": {
+          "$ref": "#/$defs/checkItem",
+          "description": "可解性：题目条件充分、能得到明确答案；答案与解析的最终结果一致"
+        },
+        "requirement_alignment": {
+          "$ref": "#/$defs/checkItem",
+          "description": "要求一致：与变式策略和教师要求大致相符"
+        },
+        "variation_effectiveness": {
+          "$ref": "#/$defs/checkItem",
+          "description": "变式有效性：是否真正执行了所选变式策略；是否只是替换数字或做表面改写（策略为 A 时除外）；与原题相比是否有实质变化"
+        }
+      },
+      "required": [
+        "overall_coherence",
+        "figure_text_consistency",
+        "solvability",
+        "requirement_alignment",
+        "variation_effectiveness"
+      ]
+    },
+    "overall_result": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail"
+      ],
+      "description": "总判定：五项全 pass 时 pass，任一明显问题 fail"
+    },
+    "summary": {
+      "type": "string",
+      "description": "一句话总结判定结论"
+    }
+  },
+  "required": [
+    "checks",
+    "overall_result",
+    "summary"
+  ],
+  "$defs": {
+    "checkItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail"
+          ]
+        },
+        "issue": {
+          "type": "string"
+        },
+        "suggestion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "issue",
+        "suggestion"
+      ]
+    }
+  }
+}

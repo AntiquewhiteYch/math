@@ -31,10 +31,12 @@ test('配置默认值指向 DeepSeek，有 Key 才算接入', () => {
   assert.equal(cfg.url, 'https://api.deepseek.com/chat/completions')
   assert.equal(cfg.model, 'deepseek-flash')
   assert.equal(cfg.visionModel, 'deepseek-flash')
+  assert.equal(cfg.imageGenerateModel, '')
   assert.equal(cfg.thinking, false)
   assert.equal(isConfigured({}), false)
   assert.equal(isConfigured({MODEL_KEY: 'k'}), true)
   assert.equal(isConfigured({DEEPSEEK_API_KEY: 'k'}), true)
+  assert.equal(modelConfig({IMAGE_GENERATE_MODEL: 'deepseek-v4-pro'}).imageGenerateModel, 'deepseek-v4-pro')
 })
 
 test('请求格式：Bearer 认证、模型选择、JSON 模式、思考开关', async () => {
@@ -51,13 +53,21 @@ test('请求格式：Bearer 认证、模型选择、JSON 模式、思考开关',
     })
     await chat(messages, {image: true, env})
     assert.equal(received[1].body.model, 'vision-x')
+    // model 参数覆盖单次调用的模型（生图生成节点专用模型）；未覆盖时按是否有图选择
+    await chat(messages, {env, model: 'deepseek-v4-pro'})
+    assert.equal(received[2].body.model, 'deepseek-v4-pro')
     // 思考默认关闭；VISION_MODEL 留空时图片复用 MODEL_NAME
     const textEnv = {MODEL_KEY: 'test-key', MODEL_URL: url, MODEL_NAME: 'custom-model'}
     await chat(messages, {env: textEnv})
-    assert.equal(received[2].body.thinking.type, 'disabled')
-    assert.equal(received[2].body.model, 'custom-model')
-    await chat(messages, {image: true, env: textEnv})
+    assert.equal(received[3].body.thinking.type, 'disabled')
     assert.equal(received[3].body.model, 'custom-model')
+    await chat(messages, {image: true, env: textEnv})
+    assert.equal(received[4].body.model, 'custom-model')
+    // thinking 可按单次调用覆盖（生图分支固定开思考，不受全局 MODEL_THINKING 影响）
+    await chat(messages, {env: textEnv, thinking: true})
+    assert.equal(received[5].body.thinking.type, 'enabled')
+    await chat(messages, {env, thinking: false})
+    assert.equal(received[6].body.thinking.type, 'disabled')
   })
 })
 

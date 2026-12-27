@@ -90,6 +90,14 @@
         "type": "string"
       },
       "description": "无法确认或识别不完整的信息"
+    },
+    "needs_image": {
+      "type": "boolean",
+      "description": "生成变式题时是否需要配图：题目依赖图形才能完整呈现或解答时判 true（如几何图形题、函数图像题、统计图表题、数轴题等「有图才完整」的题）；拿不准时判 false"
+    },
+    "figure_note": {
+      "type": "string",
+      "description": "所需配图的要点：原题图形的关键信息（图形结构、标注、关键数据）或需要新画的图形要点；needs_image 为 false 时为空字符串"
     }
   },
   "required": [
@@ -103,6 +111,8 @@
     "solution_approach",
     "difficulty",
     "original_explanation",
-    "uncertainties"
+    "uncertainties",
+    "needs_image",
+    "figure_note"
   ]
 }

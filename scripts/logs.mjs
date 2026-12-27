@@ -2,13 +2,15 @@
 // 用法：pnpm logs [runId前缀] [-n 数量]    默认看最近 1 次（或指定 run）的每轮摘要
 //       pnpm logs --list [-n 数量]        只看索引列表
 //       pnpm logs <runId前缀> --detail    追加节点级过程明细；--verbose 再含完整入参/输出与 stage；--json 输出格式化原始事件
-import {readFileSync} from 'node:fs'
+//       pnpm logs <runId前缀> --figure    导出该 run 生图节点每轮的配图：SVG 原文 + 渲染后的 PNG（logs/figures/ 下）
+import {readFileSync, writeFileSync, mkdirSync} from 'node:fs'
 
 const FILE = 'logs/runs.jsonl'
 const args = process.argv.slice(2)
-let limit = null, prefix = '', verbose = false, json = false, listMode = false, detail = false
+let limit = null, prefix = '', verbose = false, json = false, listMode = false, detail = false, figure = false
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--json') json = true
+  else if (args[i] === '--figure') figure = true
   else if (args[i] === '--verbose' || args[i] === '-v') verbose = true
   else if (args[i] === '--detail' || args[i] === '-d') detail = true
   else if (args[i] === '--list' || args[i] === '-l') listMode = true
@@ -28,7 +30,12 @@ const CHECK_LABELS = {
   key_ability_consistency: '关键考查能力一致性',
   question_completeness: '题目完整性',
   variation_effectiveness: '变式有效性',
-  difficulty_alignment: '难度合理性'
+  difficulty_alignment: '难度合理性',
+  // 生图整体校验（无 severity 字段，宽松标准）
+  overall_coherence: '整体通顺',
+  figure_text_consistency: '图文一致',
+  solvability: '可解性',
+  requirement_alignment: '要求一致'
 }
 const STRATEGY_NAMES = {A: '改变数字', B: '改变场景', C: '改变条件', D: '改变解题切入点', E: '改变数学表达结构'}
 const fmtStrategy = arr => (arr || []).map(s => STRATEGY_NAMES[s] ? `${s} ${STRATEGY_NAMES[s]}` : s).join('、')
@@ -124,59 +131,95 @@ if (json) {
   process.exit(0)
 }
 
+// --figure：导出该 run 生图节点每轮的配图（SVG 原文来自日志；PNG 用 sharp 重新渲染，即校验节点看到的样子）
+if (figure) {
+  if (!prefix) {
+    console.log('--figure 需要指定 runId 前缀，例如 pnpm logs 4dbd35dc --figure')
+    process.exit(1)
+  }
+  const id = resolve(prefix)
+  const list = runs.get(id).slice().sort((a, b) => a.seq - b.seq)
+  const items = list.filter(e => e.type === 'node:end' && e.node === 'image_generate' && e.ok && e.output?.figure?.svg)
+  if (!items.length) {
+    console.log('该 run 没有生图节点输出（不是生图题，或生图节点没有成功返回）。')
+    process.exit(0)
+  }
+  mkdirSync('logs/figures', {recursive: true})
+  let sharp = null
+  try { sharp = (await import('sharp')).default } catch {}
+  for (const e of items) {
+    const svg = e.output.figure.svg
+    const base = `logs/figures/${id.slice(0, 8)}-r${e.round || 1}`
+    writeFileSync(base + '.svg', svg)
+    if (!sharp) { console.log(`${base}.svg（仅 SVG；sharp 不可用）`); continue }
+    try {
+      await sharp(Buffer.from(svg), {density: 144}).flatten({background: '#ffffff'}).png().toFile(base + '.png')
+      console.log(`${base}.svg  ${base}.png`)
+    } catch (err) {
+      console.log(`${base}.svg（渲染失败：${err.message}）`)
+    }
+  }
+  process.exit(0)
+}
+
 // 3. 把事件按轮次归并
 function buildRounds(list) {
   const rounds = []
   let cur = null
   for (const e of list) {
     if (e.type === 'round:start') {
-      cur = {round: e.round, redo: e.redo, mode: null, attempts: {}, failures: [], strategy: null, generate: null, validate: null, decision: null, action: null}
+      cur = {round: e.round, redo: e.redo, image: !!e.image, mode: e.image ? e.mode : null, attempts: {}, failures: [], strategy: null, strategyInput: null, generate: null, validate: null, decision: null, action: null}
       rounds.push(cur)
     } else if (!cur) {
       continue
-    } else if (e.type === 'node:start' && e.node === 'generate') {
+    } else if (e.type === 'node:start' && (e.node === 'generate' || e.node === 'image_generate')) {
       cur.mode = e.input?.mode
+      if (e.input?.strategy) cur.strategyInput = e.input.strategy
     } else if (e.type === 'node:end') {
       cur.attempts[e.node] = (cur.attempts[e.node] || 0) + 1
       if (e.ok) {
         if (e.node === 'strategy') cur.strategy = e.output
-        else if (e.node === 'generate') cur.generate = e.output
-        else if (e.node === 'validate') cur.validate = e.output
+        else if (e.node === 'generate' || e.node === 'image_generate') cur.generate = e.output
+        else if (e.node === 'validate' || e.node === 'image_validate') cur.validate = e.output
       } else {
         cur.failures.push(`第${e.attempt}次 ${e.node}：${e.error || 'Schema 不通过：' + (e.schemaErrors || []).join('；')}`)
       }
     } else if (e.type === 'decision') {
       cur.decision = e
     } else if (e.type === 'retry') {
-      cur.action = `→ 第 ${e.nextRound} 轮：${e.redo ? '重选策略 + 重新生成' : '沿用策略，修正上一版'}（累计错误 ${e.errors} 条）`
+      const how = e.image ? (e.mode === '重新生成' || e.redo ? '沿用策略，重新生成' : '沿用策略，修正上一版') : e.redo ? '重选策略 + 重新生成' : '沿用策略，修正上一版'
+      cur.action = `→ 第 ${e.nextRound} 轮：${how}（累计错误 ${e.errors} 条）`
     } else if (e.type === 'fallback') {
       cur.action = '✗ 3 轮未通过，拦截题目'
     }
   }
   const last = rounds.at(-1)
   if (last && !last.action && last.decision) {
-    last.action = last.decision.status === 'pass' ? '✓ 通过' : last.decision.status === 'warn' ? '⚠ 带提示放行' : '✗ 拦截'
+    last.action = last.decision.status === 'pass' ? '✓ 通过' : last.image ? '✗ 未通过（生图流程 3 次未通过会抛错）' : last.decision.status === 'warn' ? '⚠ 带提示放行' : '✗ 拦截'
   }
   return rounds
 }
 
 // 4. 摘要模式：每轮做了什么
-// redo=true 表示本轮重选策略，首轮为首次选策略；生成方式按实际 mode：修正=带上一版修正，重新生成=全新/参考上一版重出
+// redo=true 表示本轮重选策略，首轮为首次选策略；生成方式按实际 mode：修正=带上一版修正，重新生成=全新/参考上一版重出；生图轮次在独立分支内
 const roundKind = r => {
   const gen = !r.mode ? '' : r.mode === '修正' ? ' · 修正上一版' : r.round === 1 ? ' · 首次生成' : ' · 重新生成'
+  if (r.image) return '生图' + gen
   if (!r.redo) return '沿用策略' + gen // fix_variant 第一轮沿用上一版策略
   return (r.round === 1 ? '首次选策略' : '重选策略') + gen
 }
 function printRoundSummary(r, prev) {
   console.log(bold(`第 ${r.round} 轮（${roundKind(r)}）`))
-  if (r.strategy) {
-    console.log(`  策略：${fmtStrategy(r.strategy.selected_strategies)} · 目标难度 ${r.strategy.target_difficulty} · 保持考点：${(r.strategy.core_knowledge || []).join('；')}`)
-    if (r.strategy.reason) console.log(`  理由：${r.strategy.reason}`)
+  const st = r.strategy || r.strategyInput // 生图轮次策略选在分支外，从生成节点的入参里取
+  if (st) {
+    console.log(`  策略：${fmtStrategy(st.selected_strategies)} · 目标难度 ${st.target_difficulty} · 保持考点：${(st.core_knowledge || []).join('；')}`)
+    if (st.reason) console.log(`  理由：${st.reason}`)
   } else if (prev?.strategy) {
     console.log(`  策略：沿用第 ${prev.round} 轮（${fmtStrategy(prev.strategy.selected_strategies)} · 目标难度 ${prev.strategy.target_difficulty}）`)
   }
   if (r.generate) {
-    console.log(`  生成：${r.generate.question_text}`)
+    console.log(`  生成：${r.generate.question_text || '（纯图题，无题干文字）'}`)
+    if (r.generate.figure) console.log(`  配图：${r.generate.figure.description || '—'}（SVG ${r.generate.figure.svg?.length || 0} 字符${r.generate.presentation === 'image_only' ? ' · 纯图' : ''}）`)
     console.log(`  答案：${r.generate.answer}`)
     console.log('  解析：' + String(r.generate.explanation ?? '').replace(/\n/g, '\n        '))
     if (r.generate.applied_strategies?.length) console.log(`  实际策略：${fmtStrategy(r.generate.applied_strategies)}`)
@@ -185,11 +228,11 @@ function printRoundSummary(r, prev) {
   if (r.decision) {
     const v = r.decision.validation
     const st = r.decision.status
-    const allPass = Object.values(v.checks || {}).every(c => c.status === 'pass' && c.severity === 'none')
+    const allPass = Object.values(v.checks || {}).every(c => c.status === 'pass' && (c.severity ?? 'none') === 'none')
     console.log(`  校验：${st === 'pass' ? green('pass') : st === 'warn' ? yellow('warn') : red(st)}${allPass ? `（${Object.keys(v.checks || {}).length} 项全部通过）` : ''}`)
     for (const [k, c] of Object.entries(v.checks || {})) {
-      if (c.status === 'pass' && c.severity === 'none') continue
-      console.log(`    ${red('✗')} ${CHECK_LABELS[k] || k} [${c.status}/${c.severity}]：${c.issue}${c.suggestion ? ' → ' + c.suggestion : ''}`)
+      if (c.status === 'pass' && (c.severity ?? 'none') === 'none') continue
+      console.log(`    ${red('✗')} ${CHECK_LABELS[k] || k} [${c.status}/${c.severity ?? 'none'}]：${c.issue}${c.suggestion ? ' → ' + c.suggestion : ''}`)
     }
     if (v.summary) console.log(`  说明：${v.summary}`)
   } else {
@@ -206,7 +249,8 @@ function printSummary(list) {
   const out = outcomeOf(list)
   const rounds = buildRounds(list)
   console.log(bold(`run ${list[0].runId}`))
-  console.log(`时间：${fmtTime(start.ts)}${end ? '  ·  耗时 ' + (end.ms / 1000).toFixed(1) + 's' : ''}  ·  ${rounds.length} 轮  ·  ${out.icon} ${out.text}${start?.input?.reusedAnalysis ? '  ·  复用分析' : ''}`)
+  const imageRun = list.some(e => e.type === 'round:start' && e.image)
+  console.log(`时间：${fmtTime(start.ts)}${end ? '  ·  耗时 ' + (end.ms / 1000).toFixed(1) + 's' : ''}  ·  ${rounds.length} 轮${imageRun ? '（生图）' : ''}  ·  ${out.icon} ${out.text}${start?.input?.reusedAnalysis ? '  ·  复用分析' : ''}`)
   if (start?.input?.text) console.log('原题：' + start.input.text)
   if (start?.input?.requests?.length) console.log('教师要求：' + start.input.requests.join(' / '))
   if (start?.input?.image) console.log(`图片：${start.input.image.mime || 'image'} ${start.input.image.chars} 字符`)
@@ -261,16 +305,27 @@ function formatOutput(node, o) {
       field('生成说明', o.generation_notes || '—')
     ].join('\n')
   }
+  if (node === 'image_generate') {
+    return [
+      `  变式题：${o.question_text || '（纯图题，无题干文字）'}`,
+      `  配图：${o.figure?.description || '—'}（SVG ${o.figure?.svg?.length || 0} 字符${o.presentation === 'image_only' ? ' · 纯图' : ''}）`,
+      `  答案：${o.answer}`,
+      '  解析：',
+      indent(o.explanation, 4),
+      field('实际采用策略', fmtStrategy(o.applied_strategies)),
+      field('生成说明', o.generation_notes || '—')
+    ].join('\n')
+  }
   return showJSON(o)
 }
 
 function printDetail(list) {
-  const inputSummary = (node, d = {}) => {
-    if (node === 'analyze') return '题目：' + oneLine(d.text, 80) + (d.feedback ? '  ·  教师反馈：' + oneLine(d.feedback, 40) : '')
+  const inputSummary = (node, d = {}, e = {}) => {
+    if (node === 'analyze') return '题目：' + oneLine(d.text, 80) + (d.feedback ? '  ·  教师反馈：' + oneLine(d.feedback, 40) : '') + (e.image ? '  ·  含原图' : '')
     if (node === 'intent') return d.latest ? '最新反馈：' + oneLine(d.latest, 40) : '只整理要求（无新输入）'
     if (node === 'strategy') return `要求：${oneLine((d.requests || []).join(' / '), 40) || '无'}${d.errors?.length ? ' + 纠错 ' + d.errors.length + ' 条' : ''}`
-    if (node === 'generate') return `mode=${d.mode}${d.previous ? ' + 上一版题目' : ''}${d.errors?.length ? ' + 纠错 ' + d.errors.length + ' 条' : ''}`
-    if (node === 'validate') return '校验：' + oneLine(d.question?.question_text, 80)
+    if (node === 'generate' || node === 'image_generate') return `mode=${d.mode}${d.previous ? ' + 上一版题目' : ''}${d.errors?.length ? ' + 纠错 ' + d.errors.length + ' 条' : ''}${e.image ? ' + 原图' : ''}`
+    if (node === 'validate' || node === 'image_validate') return '校验：' + oneLine(d.question?.question_text, 80) + (e.image ? '（含配图渲染图）' : '')
     return ''
   }
   const out = outcomeOf(list)
@@ -287,16 +342,18 @@ function printDetail(list) {
       console.log(`\n意图：${fmtIntent(e)}`)
       if (e.effective) console.log('有效要求：' + (e.effective.join(' / ') || '（无）'))
     } else if (e.type === 'round:start') {
-      const kind = !e.redo ? '沿用策略，修正上一版' : e.round === 1 ? '首次选策略' : '重选策略'
+      const kind = e.image ? '生图' : !e.redo ? '沿用策略，修正上一版' : e.round === 1 ? '首次选策略' : '重选策略'
       console.log('\n' + bold(`── 第 ${e.round} 轮（${kind}）──`))
+    } else if (e.type === 'image:start') {
+      console.log('\n' + bold('生图流程：') + (e.mode === '修正' ? '修正上一版' : '重新生成') + (e.image ? '（带原图）' : ''))
     } else if (e.type === 'node:start') {
-      console.log(`\n▶ ${bold(e.node)}${tag} 第${e.attempt}次尝试  ${dim(inputSummary(e.node, e.input))}`)
+      console.log(`\n▶ ${bold(e.node)}${tag} 第${e.attempt}次尝试  ${dim(inputSummary(e.node, e.input, e))}`)
       if (verbose) console.log(dim(showJSON(e.input)))
     } else if (e.type === 'node:end') {
       const sec = (e.ms / 1000).toFixed(1) + 's'
       if (e.ok) {
         console.log(green(`  ✓ ${sec}`))
-        if (e.node === 'validate') {
+        if (e.node === 'validate' || e.node === 'image_validate') {
           if (verbose) console.log(dim(showJSON(e.output)))
         } else {
           console.log(formatOutput(e.node, e.output))
@@ -309,18 +366,22 @@ function printDetail(list) {
         if (e.output !== undefined) console.log(dim('  模型返回：') + '\n' + showJSON(e.output))
         if (e.raw) console.log(dim('  原始返回：') + '\n' + indent(e.raw, 4))
       }
+    } else if (e.type === 'render:error') {
+      console.log(red(`\n✗ 配图渲染失败（视为校验不通过）：${e.error}`))
     } else if (e.type === 'decision') {
       const v = e.validation
       const label = e.status === 'pass' ? green(e.status) : e.status === 'warn' ? yellow(e.status) : red(e.status)
-      console.log(`\n决策：${label}  ${dim(`overall=${v.overall_result} display=${v.display_decision} failure_type=${v.failure_type}`)}`)
+      const meta = [v.overall_result && `overall=${v.overall_result}`, v.display_decision && `display=${v.display_decision}`, v.failure_type && `failure_type=${v.failure_type}`].filter(Boolean).join(' ')
+      console.log(`\n决策：${label}  ${dim(meta)}`)
       for (const [k, c] of Object.entries(v.checks)) {
         const name = CHECK_LABELS[k] || k
-        if (c.status === 'pass' && c.severity === 'none') console.log(`  ${green('✓')} ${name}`)
-        else console.log(`  ${red('✗')} ${name} [${c.status}/${c.severity}]：${c.issue}${c.suggestion ? ' → ' + c.suggestion : ''}`)
+        if (c.status === 'pass' && (c.severity ?? 'none') === 'none') console.log(`  ${green('✓')} ${name}`)
+        else console.log(`  ${red('✗')} ${name} [${c.status}/${c.severity ?? 'none'}]：${c.issue}${c.suggestion ? ' → ' + c.suggestion : ''}`)
       }
       if (v.summary) console.log(dim('  说明：' + v.summary))
     } else if (e.type === 'retry') {
-      console.log(`→ 进入第 ${e.nextRound} 轮（${e.redo ? '重选策略' : '沿用策略修正'}），累计错误 ${e.errors} 条`)
+      const how = e.image ? (e.mode === '重新生成' || e.redo ? '沿用策略重新生成' : '沿用策略修正') : e.redo ? '重选策略' : '沿用策略修正'
+      console.log(`→ 进入第 ${e.nextRound} 轮（${how}），累计错误 ${e.errors} 条`)
     } else if (e.type === 'stop') {
       const msg = {
         fix_original: '教师指出原题有误 → 提示修改原题输入框，不进入策略/生成',
