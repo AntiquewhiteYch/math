@@ -3,3 +3,5 @@ node_modules
 dist
 logs
 evals/results
+deploy.config.json
+.deploy-tmp

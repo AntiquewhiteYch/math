@@ -38,3 +38,18 @@ pnpm start
 先停掉 `pnpm start` 起的服务（避免 3000 端口占用），再执行 `pnpm pm2:start`。配置见 `ecosystem.config.cjs`：单实例，进程异常退出自动拉起，内存超过 300M 自动重启，5 秒内连续崩溃 10 次停止。端口可用 `PORT=3100 pnpm pm2:start` 覆盖。
 
 常用命令：`pnpm pm2:status` 看状态，`pnpm pm2:restart` 改代码后重启，`pnpm pm2:logs` 看标准输出日志，`pnpm pm2:stop` 停止，`pnpm pm2:delete` 移除。Windows 不支持开机自启；Linux 可用 `pm2 startup` + `pm2 save`。
+
+## 一键部署到阿里云服务器
+
+使用 Node 脚本 + 系统自带 SSH/SCP（无 Docker/CI/数据库）：本地配置 `deploy.config.json`（模板 `deploy.config.example.json`，已 gitignore，不保存密码），SSH 交互式输入密码。
+
+```powershell
+pnpm run deploy:init      # 首次：初始化 mathapp 用户、/var/www/math、/etc/math-variant、PM2 开机自启、Nginx 配置（不启用）
+# 然后 ssh -t root@<服务器IP> "nano /etc/math-variant/app.env" 填写 MODEL_KEY（-t 为 nano 分配终端）
+pnpm run deploy           # 日常：本地构建 → 打包 → SCP → 远程安装生产依赖 → 非 root PM2 启动 → 健康检查（失败自动回滚）
+pnpm run deploy:status    # 远程状态
+pnpm run deploy:logs      # 远程日志
+pnpm run deploy:rollback  # 手动回滚
+```
+
+服务器上 Node 仅监听 127.0.0.1，用 SSH 隧道访问：`ssh -N -L 13000:127.0.0.1:3000 root@<服务器IP>` 后打开 http://127.0.0.1:13000。完整的首次部署、日常更新、SSH 密钥（可选）、日志、回滚、Nginx 启用与 SSH 隧道说明见 `docs/部署说明.md`。

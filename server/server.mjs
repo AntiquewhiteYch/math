@@ -6,8 +6,9 @@ import {randomUUID} from 'node:crypto'
 import {run} from './workflow.mjs'
 import {isConfigured} from './deepseek.mjs'
 
-// 读取 .env（若存在），用于配置模型参数
-if (process.getBuiltinModule('fs').existsSync('.env')) process.loadEnvFile()
+// 读取环境变量文件（若存在），用于配置模型参数；本地默认读项目根目录 .env，服务器部署时由 ENV_FILE 指向独立目录的文件
+const envFile = process.env.ENV_FILE || '.env'
+if (process.getBuiltinModule('fs').existsSync(envFile)) process.loadEnvFile(envFile)
 
 // 配置了 API Key 才算接入了真实模型
 const live = isConfigured()
