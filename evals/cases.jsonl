@@ -1,0 +1,8 @@
+{"id":"eq-001","category":"解方程","text":"解方程 2x+4=10。"}
+{"id":"calc-001","category":"纯计算","text":"计算 25×4+36÷6。"}
+{"id":"app-001","category":"应用题","text":"一本书已经读了 18 页，剩下的页数是已读页数的 3 倍。这本书共有多少页？"}
+{"id":"multi-001","category":"多题","text":"1. 解方程 2x=4。\n2. 计算 3+5。"}
+{"id":"geo-001","category":"几何(文字)","text":"如图，正方形 ABCD 的边长为 8 cm。分别以 A、C 为圆心，8 cm 为半径，在正方形内画两个四分之一圆，阴影部分为两个四分之一圆重叠形成的叶形区域。求阴影部分的面积（结果保留 π）。"}
+{"id":"geo-img-001","category":"几何(图片)","text":"","image":"evals/images/geo-square-001.png"}
+{"id":"fb-001","category":"调整(快捷)","text":"解方程 2x+4=10。","feedback":["提高难度"],"feedbackKind":"preset"}
+{"id":"fb-free-001","category":"调整(自由)","text":"解方程 2x+4=10。","feedback":["再难一点"],"feedbackKind":"free"}

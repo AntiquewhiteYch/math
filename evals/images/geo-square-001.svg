@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
+  <rect width="800" height="800" fill="#ffffff"/>
+  <!-- 题干文字（字号 20，避免超出画布被裁切） -->
+  <text x="400" y="46" font-size="20" font-family="sans-serif" text-anchor="middle" fill="#111111">如图，正方形 ABCD 的边长为 8 cm。分别以 A、C 为圆心，</text>
+  <text x="400" y="80" font-size="20" font-family="sans-serif" text-anchor="middle" fill="#111111">8 cm 为半径在正方形内画两个四分之一圆，求阴影部分的面积（结果保留 π）。</text>
+  <!-- 正方形 ABCD：A 左下、B 右下、C 右上、D 左上 -->
+  <rect x="190" y="240" width="360" height="360" fill="none" stroke="#222222" stroke-width="3"/>
+  <!-- 两条四分之一圆弧分别画（以 A、C 为圆心、半径=边长 8） -->
+  <path d="M 550 600 A 360 360 0 0 0 190 240" fill="none" stroke="#222222" stroke-width="3"/>
+  <path d="M 190 240 A 360 360 0 0 1 550 600" fill="none" stroke="#222222" stroke-width="3"/>
+  <!-- 阴影：两弧围成的重叠叶形，单独填充 -->
+  <path d="M 550 600 A 360 360 0 0 0 190 240 A 360 360 0 0 1 550 600 Z" fill="#6baed6" fill-opacity="0.75"/>
+  <text x="370" y="452" font-size="20" font-family="sans-serif" text-anchor="middle" fill="#08306b">阴影</text>
+  <!-- 顶点标注 -->
+  <text x="168" y="622" font-size="24" font-family="sans-serif" fill="#111111">A</text>
+  <text x="566" y="622" font-size="24" font-family="sans-serif" fill="#111111">B</text>
+  <text x="566" y="232" font-size="24" font-family="sans-serif" fill="#111111">C</text>
+  <text x="168" y="232" font-size="24" font-family="sans-serif" fill="#111111">D</text>
+  <!-- 边长标注 -->
+  <text x="370" y="636" font-size="22" font-family="sans-serif" text-anchor="middle" fill="#111111">8 cm</text>
+</svg>

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EvalJudge",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "dimensions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mathematical_correctness": {"$ref": "#/$defs/verdict"},
+        "core_knowledge": {"$ref": "#/$defs/verdict"},
+        "variation_effectiveness": {"$ref": "#/$defs/verdict"},
+        "difficulty": {"$ref": "#/$defs/verdict"},
+        "normativity": {"$ref": "#/$defs/verdict"},
+        "instruction_following": {"$ref": "#/$defs/verdict"},
+        "figure_consistency": {"$ref": "#/$defs/verdict"}
+      },
+      "required": [
+        "mathematical_correctness",
+        "core_knowledge",
+        "variation_effectiveness",
+        "difficulty",
+        "normativity",
+        "instruction_following",
+        "figure_consistency"
+      ]
+    },
+    "overall_verdict": {
+      "type": "string",
+      "enum": ["pass", "fail", "uncertain"]
+    },
+    "summary": {
+      "type": "string"
+    }
+  },
+  "required": ["dimensions", "overall_verdict", "summary"],
+  "$defs": {
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {"type": "string", "enum": ["pass", "fail", "na", "uncertain"]},
+        "reason": {"type": "string"}
+      },
+      "required": ["status", "reason"]
+    }
+  }
+}
