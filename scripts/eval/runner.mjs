@@ -16,13 +16,14 @@ export function imageDataUrl(path) {
 /** 一次请求：完整跑一个 run（文本流程 / 生图流程 / 提前停止）。call 留空走真实 provider。 */
 async function runOnce({text = '', image = '', requests = [], feedbackKind, analysis, previous}) {
   const events = []
+  const started = Date.now()
   let result = null, error = null
   try {
     result = await run({text, image, requests, analysis, feedbackKind, previous}, null, () => {}, e => events.push(e))
   } catch (e) {
     error = e.message || String(e)
   }
-  return {events, result, error}
+  return {events, result, error, ms: Date.now() - started}
 }
 
 /** 一条 case 的样本：首次生成；若配了 feedback 且首轮出了题，再带 analysis/previous 跑调整轮（和前端行为一致） */

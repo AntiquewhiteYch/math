@@ -12,7 +12,7 @@
  * 需要 .env 配置 MODEL_KEY（真实模型调用，会计费）。
  */
 import {readFileSync, mkdirSync} from 'node:fs'
-import {isConfigured} from '../server/deepseek.mjs'
+import {isConfigured, addUsage} from '../server/deepseek.mjs'
 import {runCase} from './eval/runner.mjs'
 import {scoreSample} from './eval/sample.mjs'
 import {judgeSample} from './eval/judge.mjs'
@@ -63,7 +63,10 @@ for (const c of picked) {
     appendSample(samplesFile, s)
     const j = s.judge ? (s.judge.error ? '裁判异常' : s.judge.overall_verdict === 'pass' ? '裁判✓' : s.judge.overall_verdict === 'uncertain' ? '裁判?待复核' : '裁判✗') : ''
     const stopOrErr = s.error ? `异常:${s.error.split('：')[0]}` : s.stop ? `停止:${s.stop}` : `${s.rounds}轮`
-    console.log(`${s.caseId}#${s.repeat} ${s.delivered ? '出题✓' : '出题✗'} 首轮${s.firstRoundPass ? '✓' : '✗'} ${stopOrErr} ${(s.ms / 1000).toFixed(0)}s ${j}`)
+    const tok = addUsage(s.tokens, s.judge?.usage)
+    const tokText = tok ? ` ${tok.total_tokens}tok` : ''
+    const msText = `${((s.ms + (s.judge?.ms || 0)) / 1000).toFixed(0)}s`
+    console.log(`${s.caseId}#${s.repeat} ${s.delivered ? '出题✓' : '出题✗'} 首轮${s.firstRoundPass ? '✓' : '✗'} ${stopOrErr} ${msText}${tokText} ${j}`)
   }
 }
 

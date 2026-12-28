@@ -2,11 +2,12 @@
  * AI 裁判：独立的模型调用，按 evals/judge_prompt.md 的七维度合格标准给每条「出题结果」打分。
  * 和流水线内的 validate / image_validate 自检不同：这是评测专用 Rubric（评最终结果、不参与流程决策）。
  * 生图题会把配图渲染成 PNG 一起发给视觉模型看（与教师看到的一致）。
- * 返回 {dimensions, overall_verdict, summary}，或 {error}。
+ * 返回 {dimensions, overall_verdict, summary, usage, ms}，或 {error, usage, ms}。
+ * usage 为裁判调用累计 token 用量（重试也计入），ms 为裁判调用耗时（不含配图渲染）。
  */
 import {readFileSync} from 'node:fs'
 import Ajv from 'ajv/dist/2020.js'
-import {chat} from '../../server/deepseek.mjs'
+import {chat, addUsage} from '../../server/deepseek.mjs'
 import {fixLatexEscapes} from '../../server/nodes.mjs'
 import {renderSvgToPng} from '../../server/svg-render.mjs'
 import {imageDataUrl} from './runner.mjs'
@@ -58,18 +59,20 @@ export async function judgeSample(sample) {
     ? [{type: 'text', text: JSON.stringify(input)}, ...images.map(url => ({type: 'image_url', image_url: {url}}))]
     : JSON.stringify(input)
   let lastErr = ''
+  let usage = null // 两次尝试（含 Schema 不通过重试）累计
+  const started = Date.now()
   for (let i = 0; i < 2; i++) {
     try {
       const text = await chat([
         {role: 'system', content: prompt + '\n只输出一个符合下方 Schema 的 JSON 对象，不要代码块和解释。JSON Schema ' + JSON.stringify(schema)},
         {role: 'user', content: userContent}
-      ], {image: images.length > 0})
+      ], {image: images.length > 0, onUsage: u => { usage = addUsage(usage, u) }})
       const v = JSON.parse(fixLatexEscapes(text.replace(/^```(json)?|\s*```\s*$/g, '').trim()))
-      if (validate(v)) return v
+      if (validate(v)) return {...v, usage, ms: Date.now() - started}
       lastErr = 'Schema 不通过：' + (validate.errors || []).map(x => (x.instancePath || '/') + ' ' + x.message).join('；')
     } catch (e) {
       lastErr = e.message || String(e)
     }
   }
-  return {error: lastErr}
+  return {error: lastErr, usage, ms: Date.now() - started}
 }

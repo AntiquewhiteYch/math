@@ -5,10 +5,15 @@
  * 维度通过率 = pass / (pass + fail)，na / uncertain（待人工复核）不计入分母、单列。
  */
 import {mkdirSync, writeFileSync, appendFileSync} from 'node:fs'
+import {addUsage} from '../../server/deepseek.mjs'
 import {JUDGE_DIMENSIONS} from './judge.mjs'
 
 const pct = (p, n) => n ? (Math.round(p / n * 1000) / 10) + '%' : '—'
 const mark = st => st === 'pass' ? '✓' : st === 'fail' ? '✗' : st === 'uncertain' ? '?' : (st === '-' || st === 'na') ? '·' : '?'
+/** 一条样本的总 token（流程 + 裁判）；没有 usage 时为 null */
+const totalUsage = s => addUsage(s.tokens || null, s.judge?.usage || null)
+const fmtTok = u => u ? String(u.total_tokens) : '—'
+const fmtSec = ms => typeof ms === 'number' ? (ms / 1000).toFixed(0) + 's' : '—'
 
 /** AI 裁判的维度统计（只有出题且裁判成功的样本计入） */
 function judgeStats(samples) {
@@ -52,22 +57,34 @@ export function summarize(samples, reviewCount = samples.length) {
     const uncertainDims = dimsOf('uncertain')
     const dimCell = [failDims, uncertainDims ? `待复核：${uncertainDims}` : ''].filter(Boolean).join('；')
     const note = s.judge && !s.judge.error ? s.judge.summary : (s.judge?.error || s.error || s.notice || '')
-    return `| ${esc(s.caseId)}#${s.repeat} | ${esc(s.category)} | ${outcome} | ${s.rounds} | ${judgeCell} | ${esc(dimCell) || '—'} | ${esc(note) || '—'} |`
+    const msCell = fmtSec((s.ms || 0) + (s.judge?.ms || 0))
+    return `| ${esc(s.caseId)}#${s.repeat} | ${esc(s.category)} | ${outcome} | ${s.rounds} | ${msCell} | ${fmtTok(totalUsage(s))} | ${judgeCell} | ${esc(dimCell) || '—'} | ${esc(note) || '—'} |`
   })
+  // token 汇总：流程 = 各节点调用累计；裁判 = AI 裁判调用累计（含重试）
+  const flowTok = samples.reduce((a, s) => addUsage(a, s.tokens || null), null)
+  const judgeTok = samples.reduce((a, s) => addUsage(a, s.judge?.usage || null), null)
+  const allTok = addUsage(flowTok, judgeTok)
+  const tokSamples = samples.filter(s => totalUsage(s)).length
+  const judgeMsList = samples.map(s => s.judge?.ms).filter(x => typeof x === 'number')
+  const avgTok = key => tokSamples ? Math.round(allTok[key] / tokSamples) : '—'
+  const tokLine = allTok
+    ? `- Token：平均每条 ${avgTok('total_tokens')}（输入 ${avgTok('prompt_tokens')} / 输出 ${avgTok('completion_tokens')}）　合计 ${allTok.total_tokens}（流程 ${flowTok?.total_tokens ?? 0} · 裁判 ${judgeTok?.total_tokens ?? 0}）`
+    : '- Token：—（模型未返回 usage）'
   const lines = [
     '# 评测汇总',
     '',
     '## 逐条结果（哪条过、哪条没过）',
     '',
-    '| 用例 | 类别 | 出题 | 轮数 | AI 裁判 | 未通过 / 待复核维度 | 说明 |',
-    '|---|---|---|---|---|---|---|',
+    '| 用例 | 类别 | 出题 | 轮数 | 耗时 | Token | AI 裁判 | 未通过 / 待复核维度 | 说明 |',
+    '|---|---|---|---|---|---|---|---|---|',
     ...caseRows,
     '',
     '## 流程指标',
     '',
     `- 样本数：${n}（出题 ${delivered}，出题率 ${pct(delivered, n)}）`,
     `- 首轮通过：${firstPass} / ${n}（${pct(firstPass, n)}）`,
-    `- 平均轮数：${(samples.reduce((a, s) => a + s.rounds, 0) / n).toFixed(1)}　平均节点调用：${avg(s => s.nodeCalls)}　平均耗时：${(avg(s => s.ms) / 1000).toFixed(0)}s`,
+    `- 平均轮数：${(samples.reduce((a, s) => a + s.rounds, 0) / n).toFixed(1)}　平均节点调用：${avg(s => s.nodeCalls)}　平均耗时：${(avg(s => s.ms) / 1000).toFixed(0)}s（流程首次+调整，不含裁判）　平均裁判耗时：${judgeMsList.length ? fmtSec(Math.round(judgeMsList.reduce((a, b) => a + b, 0) / judgeMsList.length)) : '—'}`,
+    tokLine,
     '',
     '## AI 裁判评分（七维度合格标准，评测结论）',
     '',

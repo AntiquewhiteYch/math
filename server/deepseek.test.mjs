@@ -86,3 +86,27 @@ test('异常处理：无 Key、HTTP 错误、截断、空内容', async () => {
     await assert.rejects(chat(messages, {env}), /模型请求失败 402：账户余额不足/)
   })
 })
+
+test('token 用量：响应带 usage 时通过 onUsage 上报（含截断失败）；无 usage 不报错', async () => {
+  const withUsage = (content, finish_reason = 'stop') => ({
+    body: {choices: [{message: {role: 'assistant', content}, finish_reason}], usage: {prompt_tokens: 12, completion_tokens: 8, total_tokens: 20}}
+  })
+  await withServer(() => withUsage('{"a":1}'), async (url) => {
+    const env = {MODEL_KEY: 'test-key', MODEL_URL: url}
+    const usages = []
+    assert.equal(await chat(messages, {env, onUsage: u => usages.push(u)}), '{"a":1}')
+    assert.deepEqual(usages, [{prompt_tokens: 12, completion_tokens: 8, total_tokens: 20}])
+  })
+  // 输出被截断：已消耗的 token 仍上报
+  await withServer(() => withUsage('{"a":', 'length'), async (url) => {
+    const usages = []
+    await assert.rejects(chat(messages, {env: {MODEL_KEY: 'k', MODEL_URL: url}, onUsage: u => usages.push(u)}), /输出被截断/)
+    assert.equal(usages.length, 1)
+  })
+  // 响应没有 usage：不回调、正常返回内容
+  await withServer(() => ok('{"a":1}'), async (url) => {
+    const usages = []
+    assert.equal(await chat(messages, {env: {MODEL_KEY: 'k', MODEL_URL: url}, onUsage: u => usages.push(u)}), '{"a":1}')
+    assert.deepEqual(usages, [])
+  })
+})

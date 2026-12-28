@@ -1,7 +1,18 @@
 /**
  * 样本整理：把一次 run 的事件/结果整理成评测样本（流程指标 + 给裁判/复核用的题目数据）。
- * 不做规则比对——质量结论全部交给 AI 裁判（judge.mjs）；这里只记录事实：出没出题、轮数、耗时、节点调用数、停止/异常原因。
+ * 不做规则比对——质量结论全部交给 AI 裁判（judge.mjs）；这里只记录事实：出没出题、轮数、耗时、节点调用数、token 用量、停止/异常原因。
  */
+import {addUsage} from '../../server/deepseek.mjs'
+
+/** 汇总一次 run 内所有节点调用的 usage（来自 node:end 事件；模型未返回 usage 时为 null） */
+function usageOfRun(run) {
+  let total = null
+  for (const e of run?.events || []) {
+    if (e.type === 'node:end' && e.usage) total = addUsage(total, e.usage)
+  }
+  return total
+}
+
 function extract({events, result}) {
   const decisions = events.filter(e => e.type === 'decision')
   const stop = events.find(e => e.type === 'stop')
@@ -33,6 +44,9 @@ export function scoreSample(c, sample) {
     rounds: t.decisions.length,
     firstRoundPass: t.decisions[0]?.status === 'pass',
     nodeCalls: t.nodeCalls,
+    firstMs: sample.first?.ms ?? null,
+    feedbackMs: sample.feedback?.ms ?? null,
+    tokens: addUsage(usageOfRun(sample.first), usageOfRun(sample.feedback)),
     notice: t.notice,
     error: target.error,
     feedbackRound: target === sample.feedback,
