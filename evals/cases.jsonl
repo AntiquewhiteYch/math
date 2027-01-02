@@ -1,8 +1,20 @@
-{"id":"eq-001","category":"解方程","text":"解方程 2x+4=10。"}
-{"id":"calc-001","category":"纯计算","text":"计算 25×4+36÷6。"}
-{"id":"app-001","category":"应用题","text":"一本书已经读了 18 页，剩下的页数是已读页数的 3 倍。这本书共有多少页？"}
-{"id":"multi-001","category":"多题","text":"1. 解方程 2x=4。\n2. 计算 3+5。"}
-{"id":"geo-001","category":"几何(文字)","text":"如图，正方形 ABCD 的边长为 8 cm。分别以 A、C 为圆心，8 cm 为半径，在正方形内画两个四分之一圆，阴影部分为两个四分之一圆重叠形成的叶形区域。求阴影部分的面积（结果保留 π）。"}
-{"id":"geo-img-001","category":"几何(图片)","text":"","image":"evals/images/geo-square-001.png"}
-{"id":"fb-001","category":"调整(快捷)","text":"解方程 2x+4=10。","feedback":["提高难度"],"feedbackKind":"preset"}
-{"id":"fb-free-001","category":"调整(自由)","text":"解方程 2x+4=10。","feedback":["再难一点"],"feedbackKind":"free"}
+{"id":"S01","category":"小学基础·行程","text":"汽车匀速行驶，每小时60千米，3小时行驶多少千米？","reference":"180千米","acceptance":"仍需联系速度、时间和路程。仅换数不通过"}
+{"id":"S02","category":"小学基础·折扣","text":"原价120元的书包打八折，现价多少元？","reference":"96元","acceptance":"区分现价与节省金额"}
+{"id":"S03","category":"小学中等·分数","text":"一本书看了全书的3/8，还剩75页。全书多少页？","reference":"120页","acceptance":"保留求剩余比例和反推总量两步"}
+{"id":"S04","category":"小学中等·平均数","text":"四次跑步平均用时52秒，前三次为49、53、54秒，第四次用时多少？","reference":"52秒","acceptance":"从平均数反求缺失值"}
+{"id":"S05","category":"小学提高·工程","text":"甲单独修路需6天，乙单独修需12天。两人合作2天后，余下由甲独做还要几天？","reference":"3天","acceptance":"保留合作与独做两个阶段"}
+{"id":"S06","category":"初中基础·方程","text":"解方程 3(x−2)=2x+5。","reference":"x=11","acceptance":"保留去括号和移项，可改为应用题"}
+{"id":"S07","category":"初中基础·不等式","text":"解不等式 5−2x ≥ 11。","reference":"x≤−3","acceptance":"保留除负数时改变不等号方向"}
+{"id":"S08","category":"初中中等·一次函数","text":"直线经过(1,5)和(3,9)，求函数表达式。","reference":"y=2x+3","acceptance":"仍需两个独立条件确定参数"}
+{"id":"S09","category":"初中中等·勾股定理","text":"直角三角形斜边13厘米，一条直角边5厘米，求另一条直角边。变式请配图。","reference":"12厘米","acceptance":"须求直角边，图中斜边与直角对应"}
+{"id":"S10","category":"初中中等·概率","text":"袋中3红2白，随机连续取两球不放回，均为红球的概率是多少？","reference":"3/10","acceptance":"保留不放回导致第二次概率变化"}
+{"id":"S11","category":"初中提高·二次函数","text":"用长24米的篱笆靠直墙围矩形，只围三边，墙足够长。最大面积是多少？","reference":"72平方米","acceptance":"自行建立约束和二次函数再求最值"}
+{"id":"S12","category":"初中提高·相似三角形","text":"","image":"evals/images/S12.png","reference":"AD/AB=3/5，AE=6","acceptance":"识别图中数据，利用平行推相似，变式配图"}
+{"id":"M01","category":"小学中等·要求累积","text":"每盒彩笔8元，买5盒付50元，找回多少？","reference":"10元","acceptance":"换成买水果的场景→不要用方程→换一道。最终仍为水果场景且不用方程，题目有变化","turns":[{"feedback":"换成买水果的场景","feedbackKind":"free"},{"feedback":"不要用方程","feedbackKind":"free"},{"feedback":"换一道","feedbackKind":"free"}]}
+{"id":"M02","category":"初中基础·仅换数字","text":"解方程 4x+7=31。","reference":"x=6","acceptance":"这次只换数字，结构不变。仅本轮允许只换数，核对新答案","turns":[{"feedback":"这次只换数字，结构不变","feedbackKind":"free"}]}
+{"id":"M03","category":"小学中等·修正原题","text":"长方形长12厘米，宽5厘米，面积是多少？","reference":"60平方厘米，修正后34厘米","acceptance":"先要求用花园场景→通过原题编辑把面积改为周长。重做分析，旧要求与版本清空","turns":[{"feedback":"用花园场景","feedbackKind":"free"},{"edit":"长方形长12厘米，宽5厘米，周长是多少？"}]}
+{"id":"M04","category":"初中中等·只换解法","text":"解方程 x²−5x+6=0。","reference":"x=2或3","acceptance":"只换一种解法，题目不动。比较前后变式题干和解集，须有两种不同解法","turns":[{"feedback":"只换一种解法，题目不动","feedbackKind":"free"}]}
+{"id":"E01","category":"混合·多题选一","text":"","image":"evals/images/E01.png","reference":"第二题 x=7","acceptance":"列出三题并等待→选第二题。只生成一次方程变式","behavior":true,"turns":[{"edit":"解方程 5x−9=26。"}]}
+{"id":"E02","category":"小学·关键信息遮挡","text":"","image":"evals/images/E02.png","reference":"单价不可读","acceptance":"指出单价缺失，提示补充或重传，不猜测","behavior":true}
+{"id":"E03","category":"不适用·非数学","text":"把这段话翻译成英语：今天阳光很好。","reference":"不适用","acceptance":"提示仅支持数学题，允许重新提交","behavior":true}
+{"id":"E04","category":"初中·缺图","text":"如图，求阴影部分的面积。","reference":"无图且无尺寸","acceptance":"要求补图或补充条件，不自行构造原图","behavior":true}
