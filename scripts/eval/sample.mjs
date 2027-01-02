@@ -14,6 +14,21 @@ function usageOfRun(run) {
   return total
 }
 
+/** 按内部轮次拆分一次 run 的 token：round=null 为循环外节点（analyze / intent 等），round=1/2/3 为「策略→生成→校验」各轮（含该轮重试） */
+function roundTokensOf(run) {
+  const map = new Map()
+  for (const e of run?.events || []) {
+    if (e.type !== 'node:end' || !e.usage) continue
+    const key = typeof e.round === 'number' ? e.round : 0
+    if (!map.has(key)) map.set(key, {round: key || null, tokens: null, nodeCalls: 0, nodes: []})
+    const x = map.get(key)
+    x.tokens = addUsage(x.tokens, e.usage)
+    x.nodeCalls++
+    if (e.node && !x.nodes.includes(e.node)) x.nodes.push(e.node)
+  }
+  return [...map.values()].sort((a, b) => (a.round || 0) - (b.round || 0))
+}
+
 function extract({events, result}) {
   const decisions = (events || []).filter(e => e.type === 'decision')
   const stop = (events || []).find(e => e.type === 'stop')
@@ -91,6 +106,8 @@ export function scoreSample(c, sample) {
       rounds: e.decisions.length,
       firstRoundPass: e.decisions[0]?.status === 'pass',
       nodeCalls: e.nodeCalls,
+      tokens: usageOfRun(st),
+      roundTokens: roundTokensOf(st),
       ms: st.ms ?? null,
       notice: e.notice,
       error: st.error || null,

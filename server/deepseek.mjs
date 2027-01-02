@@ -39,29 +39,50 @@ export function isConfigured(env = process.env) {
   return !!modelConfig(env).key
 }
 
-/** 规范化 Chat Completions 返回里的 usage（缺字段按 0 处理；整个 usage 缺失返回 null） */
+/** 规范化 Chat Completions 返回里的 usage（缺字段按 0 处理；整个 usage 缺失返回 null）。
+ *  DeepSeek 还会返回 prompt_cache_hit_tokens / prompt_cache_miss_tokens（输入缓存命中/未命中），存在时一并保留用于成本估算；
+ *  其他兼容服务不返回这两个字段时保持原来的三项，不影响调用方。 */
 export function normalizeUsage(u) {
   if (!u || typeof u !== 'object') return null
   const prompt = Number(u.prompt_tokens) || 0
   const completion = Number(u.completion_tokens) || 0
-  return {prompt_tokens: prompt, completion_tokens: completion, total_tokens: Number(u.total_tokens) || prompt + completion}
+  const base = {prompt_tokens: prompt, completion_tokens: completion, total_tokens: Number(u.total_tokens) || prompt + completion}
+  const hitRaw = u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens
+  const missRaw = u.prompt_cache_miss_tokens
+  if (hitRaw == null && missRaw == null) return base
+  let hit = Number(hitRaw) || 0
+  let miss = Number(missRaw) || 0
+  if (hitRaw == null) hit = Math.max(0, prompt - miss)
+  if (missRaw == null) miss = Math.max(0, prompt - hit)
+  return {...base, prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: miss}
 }
 
-/** 累加两份 usage（任一方为 null/undefined 时返回另一方；都为 null 时返回 null） */
+/** 累加两份 usage（任一方为 null/undefined 时返回另一方；都为 null 时返回 null）。
+ *  任一方带缓存命中/未命中明细时，合并结果也带：缺明细的一方把全部 prompt_tokens 计为未命中（保守估算）。 */
 export function addUsage(a, b) {
   if (!a) return b ? {...b} : null
   if (!b) return {...a}
-  return {
+  const out = {
     prompt_tokens: a.prompt_tokens + b.prompt_tokens,
     completion_tokens: a.completion_tokens + b.completion_tokens,
     total_tokens: a.total_tokens + b.total_tokens
   }
+  const hasA = a.prompt_cache_hit_tokens != null || a.prompt_cache_miss_tokens != null
+  const hasB = b.prompt_cache_hit_tokens != null || b.prompt_cache_miss_tokens != null
+  if (hasA || hasB) {
+    const hitA = a.prompt_cache_hit_tokens || 0, hitB = b.prompt_cache_hit_tokens || 0
+    const missA = hasA ? (a.prompt_cache_miss_tokens ?? Math.max(0, (a.prompt_tokens || 0) - hitA)) : (a.prompt_tokens || 0)
+    const missB = hasB ? (b.prompt_cache_miss_tokens ?? Math.max(0, (b.prompt_tokens || 0) - hitB)) : (b.prompt_tokens || 0)
+    out.prompt_cache_hit_tokens = hitA + hitB
+    out.prompt_cache_miss_tokens = missA + missB
+  }
+  return out
 }
 
 /** [模型调用] 发一次 Chat Completions 请求，返回 choices[0].message.content 文本（要求是 JSON）。
  *  model 参数可覆盖单次调用的模型（如生图生成节点用 IMAGE_GENERATE_MODEL）；留空时按是否带图选视觉模型/文本模型。
  *  thinking / timeoutMs 可按单次调用覆盖（如生图分支固定开思考并放宽超时）；不传时用 modelConfig 的全局值。
- *  onUsage 可选回调：响应带 usage 时上报 {prompt_tokens, completion_tokens, total_tokens}（截断/空内容等已计费的失败也会上报） */
+ *  onUsage 可选回调：响应带 usage 时上报（prompt/completion/total_tokens，接口返回时附 prompt_cache_hit_tokens / prompt_cache_miss_tokens；截断/空内容等已计费的失败也会上报） */
 export async function chat(messages, {image = false, env = process.env, model = '', thinking, timeoutMs, onUsage} = {}) {
   const cfg = modelConfig(env)
   if (!cfg.key) throw Error('模型请求失败：未配置 MODEL_KEY')

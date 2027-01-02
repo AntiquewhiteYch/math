@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {chat, modelConfig, isConfigured} from './deepseek.mjs'
+import {chat, modelConfig, isConfigured, normalizeUsage, addUsage} from './deepseek.mjs'
 
 // 起一个本地假服务：记录收到的请求，按 reply 返回 {status?, body}
 async function withServer(reply, fn) {
@@ -109,4 +109,24 @@ test('token 用量：响应带 usage 时通过 onUsage 上报（含截断失败�
     assert.equal(await chat(messages, {env: {MODEL_KEY: 'k', MODEL_URL: url}, onUsage: u => usages.push(u)}), '{"a":1}')
     assert.deepEqual(usages, [])
   })
+})
+
+test('usage 保留输入缓存命中/未命中明细，可累加（成本估算用）', () => {
+  // DeepSeek 返回的缓存字段（含 prompt_tokens_details.cached_tokens 兼容）
+  assert.deepEqual(
+    normalizeUsage({prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_cache_hit_tokens: 60, prompt_cache_miss_tokens: 40}),
+    {prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_cache_hit_tokens: 60, prompt_cache_miss_tokens: 40}
+  )
+  assert.deepEqual(
+    normalizeUsage({prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_tokens_details: {cached_tokens: 60}}),
+    {prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_cache_hit_tokens: 60, prompt_cache_miss_tokens: 40}
+  )
+  // 不带缓存字段时保持原来的三项（兼容其他服务）
+  assert.deepEqual(normalizeUsage({prompt_tokens: 100, completion_tokens: 10, total_tokens: 110}), {prompt_tokens: 100, completion_tokens: 10, total_tokens: 110})
+  // 累加：一方没有缓存明细时，其 prompt 全部计为未命中（保守估算）
+  const a = normalizeUsage({prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_cache_hit_tokens: 60, prompt_cache_miss_tokens: 40})
+  const b = {prompt_tokens: 50, completion_tokens: 5, total_tokens: 55}
+  assert.deepEqual(addUsage(a, b), {prompt_tokens: 150, completion_tokens: 15, total_tokens: 165, prompt_cache_hit_tokens: 60, prompt_cache_miss_tokens: 90})
+  assert.deepEqual(addUsage(b, a), {prompt_tokens: 150, completion_tokens: 15, total_tokens: 165, prompt_cache_hit_tokens: 60, prompt_cache_miss_tokens: 90})
+  assert.deepEqual(addUsage(b, b), {prompt_tokens: 100, completion_tokens: 10, total_tokens: 110})
 })

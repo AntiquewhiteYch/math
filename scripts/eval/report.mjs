@@ -1,5 +1,5 @@
 /**
- * 评测报告：summary.md（流程指标 + AI 裁判七维度 + 分轮/行为明细 + 失败分布）、review.md（人工抽样复核表）、
+ * 评测报告：summary.md（总览 + 逐条结果 + 耗时与成本 + 多轮与边界明细）、review.md（人工抽样复核表）、
  * samples.jsonl（原始样本）、figures/（复核样本的生图题配图）。
  * 质量结论全部来自 AI 裁判（judge.mjs，evals/judge_prompt.md；边界用例的行为由 behavior_judge_prompt.md 判定）；这里不做规则判定。
  * 维度通过率 = pass / (pass + fail)，na / uncertain（待人工复核）不计入分母、单列。
@@ -17,6 +17,30 @@ const totalUsage = s => addUsage(addUsage(s.tokens || null, s.judge?.usage || nu
 const fmtTok = u => u ? String(u.total_tokens) : '—'
 const fmtSec = ms => typeof ms === 'number' ? (ms / 1000).toFixed(0) + 's' : '—'
 const fmtDur = ms => ms >= 60000 ? `${Math.floor(ms / 60000)}分${Math.round((ms % 60000) / 1000)}秒` : `${(ms / 1000).toFixed(0)}s`
+// 默认按 deepseek-flash 空闲时段单价（元/百万 token）：输入缓存命中 0.02、未命中 1、输出 4；可用环境变量覆盖
+const DEFAULT_PRICE = {hit: 0.02, miss: 1, output: 4}
+const numOr = (v, d) => (v == null || v === '' || !Number.isFinite(Number(v)) || Number(v) < 0) ? d : Number(v)
+export function priceConfig(env = process.env) {
+  return {
+    hit: numOr(env.MODEL_PRICE_INPUT_HIT, DEFAULT_PRICE.hit),
+    miss: numOr(env.MODEL_PRICE_INPUT_MISS, DEFAULT_PRICE.miss),
+    output: numOr(env.MODEL_PRICE_OUTPUT, DEFAULT_PRICE.output)
+  }
+}
+/** 拆出 usage 的输入缓存命中/未命中/输出 token；没有缓存明细时全部 prompt 按未命中计 */
+export function usageParts(u) {
+  if (!u) return {hit: 0, miss: 0, out: 0}
+  const prompt = u.prompt_tokens || 0
+  const hasCache = u.prompt_cache_hit_tokens != null || u.prompt_cache_miss_tokens != null
+  const hit = hasCache ? (u.prompt_cache_hit_tokens || 0) : 0
+  const miss = hasCache ? (u.prompt_cache_miss_tokens != null ? u.prompt_cache_miss_tokens : Math.max(0, prompt - hit)) : prompt
+  return {hit, miss, out: u.completion_tokens || 0}
+}
+export function usageCost(u, price = priceConfig()) {
+  const p = usageParts(u)
+  return (p.hit * price.hit + p.miss * price.miss + p.out * price.output) / 1e6
+}
+export const fmtMoney = v => '¥' + (v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(3) : v.toFixed(4))
 
 /** AI 裁判的维度统计（只有出题且裁判成功的样本计入） */
 function judgeStats(samples) {
@@ -52,18 +76,16 @@ export function sampleVerdict(s) {
   return 'pass'
 }
 
-/** 一阶段生成结果的判定文案（用于分轮明细） */
+/** 一阶段生成结果的判定文案（用于多轮明细） */
 function roundVerdictText(judge) {
   if (!judge) return '—'
   if (judge.error) return '裁判异常'
   const ov = judge.overall_verdict
   const fails = JUDGE_DIMENSIONS.filter(d => judge.dimensions?.[d.key]?.status === 'fail').map(d => d.label)
   const unc = JUDGE_DIMENSIONS.filter(d => judge.dimensions?.[d.key]?.status === 'uncertain').map(d => d.label)
-  return [
-    ov === 'pass' ? '✓ 通过' : ov === 'uncertain' ? '? 待复核' : '✗ 未通过',
-    fails.length ? `未通过：${fails.join('、')}` : '',
-    unc.length ? `待复核：${unc.join('、')}` : ''
-  ].filter(Boolean).join('，')
+  if (ov === 'pass') return '✓ 通过'
+  if (ov === 'uncertain') return `? 待复核${unc.length ? `（${unc.join('、')}）` : ''}`
+  return `✗ 未通过${fails.length ? `（${fails.join('、')}）` : ''}`
 }
 
 /** 阶段标签（与 eval.mjs 一致：首轮 / 调整1… / 改原题后） */
@@ -82,13 +104,14 @@ export function summarize(samples, reviewCount = samples.length) {
   const n = samples.length
   const delivered = samples.filter(s => s.delivered).length
   const firstPass = samples.filter(s => s.firstRoundPass).length
-  const avg = f => Math.round(samples.reduce((a, s) => a + f(s), 0) / n)
+  const avg = f => n ? Math.round(samples.reduce((a, s) => a + f(s), 0) / n) : 0
   // 边界用例预期停止（如 E02–E04 未出题、由行为裁判判定）不等于失败，单独统计
   const expectedStops = samples.filter(s => !s.delivered && s.expectStop)
   const expectedOk = expectedStops.filter(s => s.behavior && !s.behavior.error && s.behavior.behavior_verdict === 'pass').length
   const shouldDeliver = samples.filter(s => !s.expectStop)
   const shouldDeliverOk = shouldDeliver.filter(s => s.delivered).length
   const unexpectedMiss = shouldDeliver.filter(s => !s.delivered)
+  const errorCount = samples.filter(s => s.error).length
   // 总体合格率：直接统计逐条结果里的最终通不通过（七维度裁判 + 行为裁判合并）
   const verdicts = samples.map(s => ({s, v: sampleVerdict(s)}))
   const overallCount = {pass: 0, fail: 0, uncertain: 0, error: 0, undecided: 0}
@@ -99,17 +122,17 @@ export function summarize(samples, reviewCount = samples.length) {
     const pass = list.filter(x => x.v === 'pass').length
     return `${label} ${pass} / ${list.length}（${pct(pass, list.length)}）`
   }).filter(Boolean)
-  const stops = {}, errors = {}
-  for (const s of samples) {
-    if (s.stop) stops[s.stop] = (stops[s.stop] || 0) + 1
-    if (s.error) {
-      const key = s.error.split('：')[0] || s.error
-      errors[key] = (errors[key] || 0) + 1
-    }
-  }
   const j = judgeStats(samples)
   const b = behaviorStats(samples)
   const esc = v => String(v ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+
+  // 需要展开的阶段/轮次明细：多阶段操作（M/E）、边界行为用例、或内部多轮修正（validate 重试）
+  const needsDetail = s => {
+    const stages = s.stages || []
+    return stages.length > 1 || !!s.behavior ||
+      stages.some(st => (st.rounds || 0) > 1 || (st.roundTokens || []).filter(x => x.round != null).length > 1)
+  }
+
   const caseRows = samples.map(s => {
     const expStop = !s.delivered && s.expectStop
     const expOk = expStop && s.behavior && !s.behavior.error && s.behavior.behavior_verdict === 'pass'
@@ -123,30 +146,26 @@ export function summarize(samples, reviewCount = samples.length) {
     const failDims = dimsOf('fail')
     const uncertainDims = dimsOf('uncertain')
     const dimCell = [failDims, uncertainDims ? `待复核：${uncertainDims}` : ''].filter(Boolean).join('；')
-    const note = [
-      s.judge && !s.judge.error ? s.judge.summary : (s.judge?.error || ''),
-      s.behavior ? `行为：${s.behavior.error || s.behavior.summary || s.behavior.reason || ''}` : '',
-      !s.judge && !s.behavior ? (s.error || s.notice || '') : ''
-    ].filter(Boolean).join('；')
+    const note = needsDetail(s)
+      ? '见下方「多轮与边界明细」'
+      : (s.judge && !s.judge.error ? s.judge.summary : (s.judge?.error || s.behavior?.error || s.behavior?.summary || s.error || s.notice || ''))
     const msCell = fmtSec((s.ms || 0) + (s.judge?.ms || 0) + (s.behavior?.ms || 0))
     const judgeAll = [judgeCell, behaviorCell].filter(Boolean).join(' / ') || '—'
     const stageText = s.stageCount > 1 ? `${s.rounds}（${s.stageCount}段）` : String(s.rounds)
     return `| ${esc(s.caseId)}#${s.repeat} | ${esc(s.category)} | ${outcome} | ${stageText} | ${msCell} | ${fmtTok(totalUsage(s))} | ${judgeAll} | ${esc(dimCell) || '—'} | ${esc(note) || '—'} |`
   })
-  // token 汇总：流程 = 各节点调用累计；裁判 = AI 裁判调用累计（含重试；含行为裁判）
+
+  // Token 汇总：流程 = 各节点调用累计；裁判 = 七维度 + 行为裁判累计（含重试）
   const flowTok = samples.reduce((a, s) => addUsage(a, s.tokens || null), null)
   const judgeTok = samples.reduce((a, s) => addUsage(a, addUsage(s.judge?.usage || null, s.behavior?.usage || null)), null)
   const allTok = addUsage(flowTok, judgeTok)
   const tokSamples = samples.filter(s => totalUsage(s)).length
-  const judgeMsList = samples.flatMap(s => [s.judge?.ms, s.behavior?.ms]).filter(x => typeof x === 'number')
   const avgTok = key => tokSamples ? Math.round(allTok[key] / tokSamples) : '—'
   const tokLine = allTok
-    ? `- Token：平均每条 ${avgTok('total_tokens')}（输入 ${avgTok('prompt_tokens')} / 输出 ${avgTok('completion_tokens')}）　合计 ${allTok.total_tokens}（流程 ${flowTok?.total_tokens ?? 0} · 裁判 ${judgeTok?.total_tokens ?? 0}）`
-    : '- Token：—（模型未返回 usage）'
-  const tokPartLine = allTok
-    ? `- Token 构成：流程 输入 ${flowTok?.prompt_tokens ?? 0} / 输出 ${flowTok?.completion_tokens ?? 0}；AI 裁判 输入 ${judgeTok?.prompt_tokens ?? 0} / 输出 ${judgeTok?.completion_tokens ?? 0}`
-    : null
-  // 时间汇总：流程（首次 + 多轮/改原题）与裁判（七维度 + 行为）分开列
+    ? `- **Token**：合计 ${allTok.total_tokens}（平均每条 ${avgTok('total_tokens')}）= 流程 输入 ${flowTok?.prompt_tokens ?? 0} / 输出 ${flowTok?.completion_tokens ?? 0} + 裁判 输入 ${judgeTok?.prompt_tokens ?? 0} / 输出 ${judgeTok?.completion_tokens ?? 0}`
+    : '- **Token**：—（模型未返回 usage）'
+
+  // 耗时：流程（首次 + 多轮/改原题）与裁判（七维度 + 行为）合在一条里
   const judgeMsOf = s => (s.judge?.ms || 0) + (s.behavior?.ms || 0)
   const flowTotal = samples.reduce((a, s) => a + (s.ms || 0), 0)
   const judgeTotal = samples.reduce((a, s) => a + judgeMsOf(s), 0)
@@ -156,73 +175,107 @@ export function summarize(samples, reviewCount = samples.length) {
   const avgAll = n ? totalMs / n : 0
   const slow = samples.reduce((a, s) => ((s.ms || 0) + judgeMsOf(s) > (a ? (a.ms || 0) + judgeMsOf(a) : -1) ? s : a), null)
   const slowMs = slow ? (slow.ms || 0) + judgeMsOf(slow) : 0
-  // 成本：需要 .env 配置 MODEL_PRICE_INPUT / MODEL_PRICE_OUTPUT（元/百万 token），未配置时只汇总 token
-  const pIn = Number(process.env.MODEL_PRICE_INPUT), pOut = Number(process.env.MODEL_PRICE_OUTPUT)
-  const priced = Number.isFinite(pIn) && Number.isFinite(pOut) && (pIn > 0 || pOut > 0)
-  const costOf = u => u ? ((u.prompt_tokens || 0) * pIn + (u.completion_tokens || 0) * pOut) / 1e6 : 0
-  const costLine = priced
-    ? `- 成本（估算；单价 输入 ¥${pIn} / 输出 ¥${pOut} 每百万 token）：合计 ¥${costOf(allTok).toFixed(2)}（流程 ¥${costOf(flowTok).toFixed(2)} · 裁判 ¥${costOf(judgeTok).toFixed(2)}）；平均每条 ¥${(costOf(allTok) / n).toFixed(3)}${delivered ? `；单道出题 ¥${(costOf(allTok) / delivered).toFixed(3)}` : ''}`
-    : '- 成本：未配置模型单价（在 .env 设置 MODEL_PRICE_INPUT、MODEL_PRICE_OUTPUT，单位元/百万 token，报告按实际 token 自动估算）'
-  // 分轮 / 行为裁判明细：多轮任务（逐轮裁判）与边界行为用例
+  const timeLine = `- **耗时**：合计 ${fmtDur(totalMs)}（平均每条 ${fmtDur(avgAll)}）= 流程 ${fmtDur(flowTotal)}（均 ${fmtDur(avgFlow)}）+ 裁判 ${fmtDur(judgeTotal)}（均 ${fmtDur(avgJudge)}）；最慢 ${slow ? `${slow.caseId}#${slow.repeat} ${fmtDur(slowMs)}` : '—'}`
+
+  // 成本：按空闲时段单价估算（默认 deepseek-flash：输入命中 0.02 / 未命中 1 / 输出 4 元每百万 token）
+  const price = priceConfig()
+  const allParts = usageParts(allTok), flowCost = usageCost(flowTok, price), judgeCost = usageCost(judgeTok, price)
+  const totalCost = usageCost(allTok, price)
+  const cacheKnown = !!(allTok && allTok.prompt_cache_hit_tokens != null)
+  const hitRate = allParts.hit + allParts.miss ? pct(allParts.hit, allParts.hit + allParts.miss) : '—'
+  const cacheLine = allTok
+    ? `- **输入缓存**：命中 ${allParts.hit} / 未命中 ${allParts.miss}（命中率 ${hitRate}）`
+    : null
+  const costLine = allTok
+    ? `- **成本（空闲时段估算）**：按 输入命中 ¥${price.hit} / 未命中 ¥${price.miss} / 输出 ¥${price.output} 每百万 token，合计 ${fmtMoney(totalCost)}（流程 ${fmtMoney(flowCost)} · 裁判 ${fmtMoney(judgeCost)}）；平均每条 ${fmtMoney(totalCost / n)}${delivered ? `；单道出题 ${fmtMoney(totalCost / delivered)}` : ''}${cacheKnown ? '' : '；接口未返回缓存明细，输入按未命中估算'}`
+    : '- **成本**：—'
+
+  // 多轮与边界明细：把「分轮裁判结果」「行为判定」「各阶段/内部各轮 Token」合并成每样本一行
   const detailLines = []
   for (const s of samples) {
-    const rounds = s.roundJudges || []
-    if (rounds.length > 1 || s.behavior) {
-      const labels = stageLabels(s.stages)
-      const segs = rounds.map(r => {
-        const fb = s.stages?.[r.stageIndex]?.feedback
-        const label = `${r.label}${r.action === 'feedback' && fb ? `「${fb}」` : ''}`
-        return `${label} ${roundVerdictText(r.judge)}`
-      })
-      if (s.behavior) segs.push(`首轮行为 ${behaviorMark(s.behavior)}（${s.behavior.error || s.behavior.reason || s.behavior.summary || ''}）`)
-      const stageNote = labels.length > 1 ? `（${labels.join(' → ')}）` : ''
-      detailLines.push(`- ${esc(s.caseId)}#${s.repeat}${stageNote}：${esc(segs.join('；'))}`)
+    if (!needsDetail(s)) continue
+    const stages = s.stages || []
+    const multiStage = stages.length > 1
+    const judgeByStage = new Map((s.roundJudges || []).map(r => [r.stageIndex, r.judge]))
+    const labels = stageLabels(stages)
+    const parts = []
+    for (const st of stages) {
+      const idx = st.index ?? 0
+      const isBehaviorStage = idx === 0 && !!s.behavior
+      const jd = judgeByStage.get(idx)
+      let verdict = ''
+      if (jd) verdict = roundVerdictText(jd)
+      if (isBehaviorStage) {
+        const bv = s.behavior.error ? '行为异常' : s.behavior.behavior_verdict === 'pass' ? '行为✓' : s.behavior.behavior_verdict === 'uncertain' ? '行为?待复核' : '行为✗'
+        verdict = [verdict, `${bv}${s.behavior.summary && !s.behavior.error ? `（${s.behavior.summary}）` : ''}`].filter(Boolean).join(' / ')
+      }
+      const bits = []
+      const rt = (st.roundTokens || []).filter(x => x.tokens)
+      const roundGroups = rt.filter(x => x.round != null)
+      if (roundGroups.length > 1) {
+        const pre = rt.find(x => x.round == null)
+        const segs = []
+        if (pre) segs.push(`前置 ${fmtTok(pre.tokens)}`)
+        for (const x of roundGroups) segs.push(`第${x.round}轮 ${fmtTok(x.tokens)}`)
+        bits.push(`${segs.join(' · ')} = ${fmtTok(st.tokens)}`)
+      } else if (st.tokens) {
+        bits.push(fmtTok(st.tokens))
+      }
+      if (jd?.usage || jd?.error) bits.push(`裁判 ${jd?.usage ? fmtTok(jd.usage) : '异常'}`)
+      if (isBehaviorStage) {
+        if (s.behavior.usage) bits.push(`行为裁判 ${fmtTok(s.behavior.usage)}`)
+        else if (s.behavior.error) bits.push('行为裁判 异常')
+      }
+      if (!bits.length && !verdict) continue
+      const label = multiStage ? labels[idx] + (st.action === 'feedback' && st.feedback ? `「${st.feedback}」` : '') : ''
+      const head = [label, verdict].filter(Boolean).join(' ')
+      parts.push(`${head ? head + '，' : ''}${bits.join(' + ')}`)
     }
+    if (!parts.length) continue
+    const kind = multiStage ? `${stages.length} 段` : s.behavior ? '边界' : `内部 ${Math.max(...stages.map(st => st.rounds || 0))} 轮`
+    const total = totalUsage(s)
+    detailLines.push(`- ${esc(s.caseId)}#${s.repeat}（${kind}）：${esc(parts.join('；'))}；合计 ${total ? fmtTok(total) : '—'} tok${total ? ` / ${fmtMoney(usageCost(total, price))}` : ''}`)
   }
+
+  const stopReasons = [...new Set(expectedStops.map(s => s.stop).filter(Boolean))].join('、')
+  const expectedStopText = expectedStops.length
+    ? `边界 ${expectedStops.length} 条按预期停止（${expectedStops.map(s => s.caseId).join('、')}${stopReasons ? `，${stopReasons}` : ''}；行为通过 ${expectedOk}/${expectedStops.length}，不计为失败）`
+    : '无边界预期停止'
+  const missText = unexpectedMiss.length ? `未出题 ${unexpectedMiss.length} 条（${unexpectedMiss.map(s => s.caseId).join('、')}）` : '无未出题'
+  const behaviorSummary = b.total
+    ? `；行为裁判 通过 ${b.pass}/${b.total}${b.fail ? `，未通过 ${b.fail}` : ''}${b.uncertain ? `，待复核 ${b.uncertain}` : ''}${b.errors ? `，异常 ${b.errors}` : ''}`
+    : ''
+  const avgRounds = n ? (samples.reduce((a, s) => a + s.rounds, 0) / n).toFixed(1) : '0.0'
   const lines = [
     '# 评测汇总',
     '',
-    '## 逐条结果（哪条过、哪条没过）',
+    '## 总览',
     '',
-    '| 用例 | 类别 | 出题 | 轮数 | 耗时 | Token | AI 裁判 | 未通过 / 待复核维度 | 说明 |',
+    `- **总体合格率**：${overallCount.pass} / ${n}（${pct(overallCount.pass, n)}）　通过 ${overallCount.pass} · 未通过 ${overallCount.fail}${overallCount.uncertain ? ` · 待复核 ${overallCount.uncertain}` : ''}${overallCount.error ? ` · 裁判异常 ${overallCount.error}` : ''}${overallCount.undecided ? ` · 未判定 ${overallCount.undecided}` : ''}（逐条最终判定，含行为裁判）`,
+    ...(groupRows.length ? [`- **分组合格率**：${groupRows.join(' · ')}`] : []),
+    `- **出题情况**：应出题 ${shouldDeliverOk} / ${shouldDeliver.length} 已出题（${missText}）；${expectedStopText}${errorCount ? `；异常 ${errorCount} 条` : ''}`,
+    `- **七维度裁判（出题样本 ${j.judged} 条）**：通过 ${j.overall.pass} · 未通过 ${j.overall.fail} · 待复核 ${j.overall.uncertain}（通过率 ${j.overallRate}，待复核不计入）${behaviorSummary}`,
+    `- **流程内部指标**：首轮校验直接通过 ${firstPass} / ${n}（${pct(firstPass, n)}，非最终合格率）· 平均内部轮数 ${avgRounds} · 平均节点调用 ${avg(s => s.nodeCalls)}`,
+    '',
+    '| 维度 | pass | fail | 待复核 | 通过率 |',
+    '|---|---|---|---|---|',
+    ...j.rows.map(r => `| ${r.label} | ${r.pass} | ${r.fail} | ${r.uncertain} | ${r.rate} |`),
+    '',
+    '## 逐条结果',
+    '',
+    '| 用例 | 类别 | 结果 | 轮数 | 耗时 | Token | AI 裁判 | 未通过 / 待复核维度 | 说明 |',
     '|---|---|---|---|---|---|---|---|---|',
     ...caseRows,
     '',
-    '## 流程指标',
+    '## 耗时与成本',
     '',
-    `- 样本数：${n}（出题 ${delivered}，出题率 ${pct(delivered, n)}）`,
-    `- 总体合格率（逐条最终判定，含行为裁判）：${overallCount.pass} / ${n}（${pct(overallCount.pass, n)}）　通过 ${overallCount.pass} · 未通过 ${overallCount.fail}${overallCount.uncertain ? ` · 待复核 ${overallCount.uncertain}` : ''}${overallCount.error ? ` · 裁判异常 ${overallCount.error}` : ''}${overallCount.undecided ? ` · 未判定 ${overallCount.undecided}` : ''}`,
-    ...(groupRows.length ? [`- 分组合格率：${groupRows.join(' · ')}`] : []),
-    `- 边界预期停止：${expectedStops.length} 条${expectedStops.length ? `（${expectedStops.map(s => s.caseId).join('、')}；行为裁判通过 ${expectedOk}/${expectedStops.length}，不计为失败）` : ''}`,
-    `- 应出题样本：${shouldDeliverOk} / ${shouldDeliver.length}${unexpectedMiss.length ? `（未出题：${unexpectedMiss.map(s => s.caseId).join('、')}）` : '（无未出题）'}`,
-    `- 内部首轮校验通过（非最终合格率）：${firstPass} / ${n}（${pct(firstPass, n)}）——流程内部第一次 validate 直接 pass 的比例`,
-    `- 平均轮数：${(samples.reduce((a, s) => a + s.rounds, 0) / n).toFixed(1)}　平均节点调用：${avg(s => s.nodeCalls)}　平均耗时：${(avg(s => s.ms) / 1000).toFixed(0)}s（流程首次+调整，不含裁判）　平均裁判耗时：${judgeMsList.length ? fmtSec(Math.round(judgeMsList.reduce((a, b) => a + b, 0) / judgeMsList.length)) : '—'}`,
-    '',
-    '## 时间与成本',
-    '',
-    `- 耗时：流程合计 ${fmtDur(flowTotal)}（平均每条 ${fmtDur(avgFlow)}）；裁判合计 ${fmtDur(judgeTotal)}（平均每条 ${fmtDur(avgJudge)}）；合计 ${fmtDur(totalMs)}（平均每条 ${fmtDur(avgAll)}）`,
-    `- 最慢样本：${slow ? `${slow.caseId}#${slow.repeat} ${fmtDur(slowMs)}（流程 ${fmtDur(slow.ms || 0)} + 裁判 ${fmtDur(judgeMsOf(slow))}）` : '—'}`,
+    timeLine,
     tokLine,
-    ...(tokPartLine ? [tokPartLine] : []),
+    ...(cacheLine ? [cacheLine] : []),
     costLine,
     '',
-    '## AI 裁判评分（七维度合格标准，评测结论）',
-    '',
-    `- 七维度裁判（出题样本）：完成 ${j.judged} / ${n} 条（未出题不评；裁判异常 ${j.errors}）`,
-    `- 出题样本七维度结论：通过 ${j.overall.pass} · 未通过 ${j.overall.fail} · 待复核 ${j.overall.uncertain}（通过率 ${j.overallRate}，待复核不计入）`,
-    ...(b.total ? [`- 行为裁判（边界用例）：通过 ${b.pass} · 未通过 ${b.fail} · 待复核 ${b.uncertain} · 异常 ${b.errors}（共 ${b.total} 条）`] : []),
-    '',
-    '| 维度 | 判定数 | pass | fail | 待复核 | 通过率 |',
-    '|---|---|---|---|---|---|',
-    ...j.rows.map(r => `| ${r.label} | ${r.total} | ${r.pass} | ${r.fail} | ${r.uncertain} | ${r.rate} |`),
-    '',
-    ...(detailLines.length ? ['## 分轮 / 行为裁判明细', '', ...detailLines, ''] : []),
-    '## 未出题 / 失败分布',
-    '',
-    Object.keys(stops).length ? '停止原因：' + Object.entries(stops).map(([k, v]) => `${k} ×${v}`).join('；') : '停止原因：无',
-    Object.keys(errors).length ? '异常：' + Object.entries(errors).map(([k, v]) => `${k} ×${v}`).join('；') : '异常：无',
-    '',
-    `> 人工抽样复核：${reviewCount} / ${n} 条写入 review.md（优先未出题 / 裁判未通过或待复核，其余按顺序补足）。`
+    ...(detailLines.length ? ['## 多轮与边界明细', '', ...detailLines, ''] : []),
+    `> 人工抽样复核：${reviewCount} / ${n} 条写入 review.md（优先未出题 / 裁判未通过或待复核，其余按顺序补足）；逐题内容与逐轮裁判理由见 samples.jsonl / review.md。`
   ]
   return lines.join('\n')
 }

@@ -26,9 +26,8 @@ test('评测样本记录每题 token 用量与首次/调整轮耗时', () => {
 test('汇总报告包含耗时与 Token 统计', () => {
   const sample = {caseId: 'c', repeat: 1, category: '', delivered: true, stop: null, rounds: 1, firstRoundPass: true, nodeCalls: 1, ms: 2000, tokens: usage(100, 20), requests: [], analysis: null, strategy: null, question: {question_text: 'q', answer: 'a', explanation: 'e'}, judge: {overall_verdict: 'pass', summary: 'ok', dimensions: {}, usage: usage(50, 5), ms: 1000}}
   const md = summarize([sample], 0)
-  assert.match(md, /合计 175（流程 120 · 裁判 55）/)
-  assert.match(md, /平均裁判耗时：1s/)
-  assert.match(md, /平均耗时：2s（流程首次\+调整，不含裁判）/)
+  assert.match(md, /Token\*\*：合计 175（平均每条 175）= 流程 输入 100 \/ 输出 20 \+ 裁判 输入 50 \/ 输出 5/)
+  assert.match(md, /耗时\*\*：合计 3s（平均每条 3s）= 流程 2s（均 2s）\+ 裁判 1s（均 1s）；最慢 c#1 3s/)
 })
 
 test('多轮样本：按 stage 记录每次提交，流程指标覆盖全部阶段', () => {
@@ -56,6 +55,8 @@ test('多轮样本：按 stage 记录每次提交，流程指标覆盖全部阶�
   assert.deepEqual(s.stages[1].requests, ['换个场景'])
   assert.equal(s.stages[1].previousQuestion.question_text, '变式1')
   assert.equal(s.stages[2].previousQuestion, null)
+  assert.deepEqual(s.stages[0].tokens, usage(100, 10))
+  assert.deepEqual(s.stages[0].roundTokens, [{round: null, tokens: usage(100, 10), nodeCalls: 1, nodes: []}])
   assert.equal(s.acceptance, 'acc')
 })
 
@@ -96,8 +97,8 @@ test('报告包含行为裁判统计，人工复核表展示分轮与行为结�
     behavior: {behavior_verdict: 'pass', reason: '指出了单价缺失', summary: '行为正确', usage: usage(20, 2), ms: 500}
   }
   const md = summarize([sample], 1)
-  assert.match(md, /行为裁判（边界用例）：通过 1 · 未通过 0/)
-  assert.match(md, /合计 33（流程 11 · 裁判 22）/)
+  assert.match(md, /行为裁判 通过 1\/1/)
+  assert.match(md, /Token\*\*：合计 33（平均每条 33）= 流程 输入 10 \/ 输出 1 \+ 裁判 输入 20 \/ 输出 2/)
   assert.match(md, /行为✓ 通过/)
   const rv = reviewText([sample])
   assert.match(rv, /AI 行为裁判：✓ 通过/)
@@ -121,33 +122,45 @@ test('边界预期停止不计为失败，流程指标与时间成本分开展�
     behavior: {behavior_verdict: 'pass', reason: '指出单价缺失', summary: '行为正确', usage: usage(100, 10), ms: 500}
   }
   const md = summarize([ok, stop], 2)
-  assert.match(md, /总体合格率（逐条最终判定，含行为裁判）：2 \/ 2（100%）　通过 2 · 未通过 0/)
-  assert.match(md, /分组合格率：单题 1 \/ 1（100%） · 边界 1 \/ 1（100%）/)
-  assert.match(md, /内部首轮校验通过（非最终合格率）：1 \/ 2（50%）/)
+  assert.match(md, /总体合格率\*\*：2 \/ 2（100%）　通过 2 · 未通过 0（逐条最终判定，含行为裁判）/)
+  assert.match(md, /分组合格率\*\*：单题 1 \/ 1（100%） · 边界 1 \/ 1（100%）/)
+  assert.match(md, /流程内部指标\*\*：首轮校验直接通过 1 \/ 2（50%，非最终合格率）/)
   // 有一条不合格时总体合格率下降（含行为裁判合并）
   const failSample = {...ok, judge: {...ok.judge, overall_verdict: 'fail'}}
-  assert.match(summarize([failSample, stop], 2), /总体合格率（逐条最终判定，含行为裁判）：1 \/ 2（50%）　通过 1 · 未通过 1/)
-  assert.match(md, /边界预期停止：1 条（E02；行为裁判通过 1\/1，不计为失败）/)
-  assert.match(md, /应出题样本：1 \/ 1（无未出题）/)
+  assert.match(summarize([failSample, stop], 2), /总体合格率\*\*：1 \/ 2（50%）　通过 1 · 未通过 1/)
+  assert.match(md, /出题情况\*\*：应出题 1 \/ 1 已出题（无未出题）；边界 1 条按预期停止（E02，recognition_incomplete；行为通过 1\/1，不计为失败）/)
   assert.match(md, /✓ 预期停止（recognition_incomplete）/)
-  assert.match(md, /## 时间与成本/)
-  assert.match(md, /流程合计 7s（平均每条 4s）；裁判合计 3s（平均每条 1s）；合计 10s（平均每条 5s）/)
-  assert.match(md, /最慢样本：S01#1 8s/)
-  assert.match(md, /Token 构成：流程 输入 1500 \/ 输出 300；AI 裁判 输入 400 \/ 输出 60/)
-  assert.match(md, /成本：未配置模型单价/)
+  assert.match(md, /## 耗时与成本/)
+  assert.match(md, /耗时\*\*：合计 10s（平均每条 5s）= 流程 7s（均 4s）\+ 裁判 3s（均 1s）；最慢 S01#1 8s/)
+  assert.match(md, /Token\*\*：合计 2260（平均每条 1130）= 流程 输入 1500 \/ 输出 300 \+ 裁判 输入 400 \/ 输出 60/)
+  // 旧数据没有缓存明细时按全部未命中估算（默认 deepseek-flash 空闲价：命中 0.02 / 未命中 1 / 输出 4）
+  assert.match(md, /输入缓存\*\*：命中 0 \/ 未命中 1900（命中率 0%）/)
+  assert.match(md, /成本（空闲时段估算）\*\*：按 输入命中 ¥0\.02 \/ 未命中 ¥1 \/ 输出 ¥4 每百万 token，合计 ¥0\.0033/)
+  // 带缓存命中明细：成本按 命中/未命中/输出 分开计算
+  const cacheSample = {
+    ...ok,
+    tokens: {...usage(1000, 200), prompt_cache_hit_tokens: 800, prompt_cache_miss_tokens: 200},
+    judge: {...ok.judge, usage: {...usage(300, 50), prompt_cache_hit_tokens: 100, prompt_cache_miss_tokens: 200}}
+  }
+  const mdCache = summarize([cacheSample], 1)
+  assert.match(mdCache, /输入缓存\*\*：命中 900 \/ 未命中 400（命中率 69\.2%）/)
+  // 900×0.02 + 400×1 + 250×4 = 18 + 400 + 1000 = 1418 → ¥0.0014
+  assert.match(mdCache, /成本（空闲时段估算）\*\*：按 输入命中 ¥0\.02 \/ 未命中 ¥1 \/ 输出 ¥4 每百万 token，合计 ¥0\.0014/)
   // 人工复核表：预期停止显示 ✓
   assert.match(reviewText([stop]), /预期停止 ✓/)
-  // 配置单价后按 token 估算
-  const oldIn = process.env.MODEL_PRICE_INPUT, oldOut = process.env.MODEL_PRICE_OUTPUT
-  process.env.MODEL_PRICE_INPUT = '2'
+  // 环境变量覆盖单价
+  const oldVars = ['MODEL_PRICE_INPUT_HIT', 'MODEL_PRICE_INPUT_MISS', 'MODEL_PRICE_OUTPUT'].map(k => [k, process.env[k]])
+  process.env.MODEL_PRICE_INPUT_HIT = '2'
+  process.env.MODEL_PRICE_INPUT_MISS = '4'
   process.env.MODEL_PRICE_OUTPUT = '8'
   try {
     const priced = summarize([ok, stop], 2)
-    // 总输入 1900 tok × 2 + 总输出 360 tok × 8 = 3800 + 2880 = 6680 / 1e6 = 0.00668 → ¥0.01
-    assert.match(priced, /成本（估算；单价 输入 ¥2 \/ 输出 ¥8 每百万 token）：合计 ¥0\.01/)
+    // 全部按未命中：1900×4 + 360×8 = 7600 + 2880 = 10480 / 1e6 = 0.01048 → ¥0.010
+    assert.match(priced, /成本（空闲时段估算）\*\*：按 输入命中 ¥2 \/ 未命中 ¥4 \/ 输出 ¥8 每百万 token，合计 ¥0\.010/)
   } finally {
-    if (oldIn == null) delete process.env.MODEL_PRICE_INPUT; else process.env.MODEL_PRICE_INPUT = oldIn
-    if (oldOut == null) delete process.env.MODEL_PRICE_OUTPUT; else process.env.MODEL_PRICE_OUTPUT = oldOut
+    for (const [k, v] of oldVars) {
+      if (v == null) delete process.env[k]; else process.env[k] = v
+    }
   }
 })
 
@@ -158,4 +171,39 @@ test('边界用例样本标记 expectStop，选择后生成类（E01）不标记
   assert.equal(stop.delivered, false)
   const select = scoreSample({id: 'E01', behavior: true, text: '', image: 'x.png', turns: [{edit: '解方程'}]}, raw())
   assert.equal(select.expectStop, false)
+})
+
+test('多轮/内部多轮样本列出单轮 Token 消耗与成本', async () => {
+  const {summarize} = await import('../scripts/eval/report.mjs')
+  const usage = (p, c) => ({prompt_tokens: p, completion_tokens: c, total_tokens: p + c})
+  const judgeOf = u => ({overall_verdict: 'pass', summary: 'ok', dimensions: {}, usage: u, ms: 500})
+  const sample = {
+    caseId: 'M01', repeat: 1, category: '多轮', delivered: true, expectStop: false, stop: null, rounds: 1, stageCount: 2,
+    firstRoundPass: true, nodeCalls: 4, ms: 3000, tokens: usage(300, 60),
+    stages: [
+      {
+        index: 0, action: 'initial', feedback: null, delivered: true, rounds: 2, tokens: usage(200, 40),
+        roundTokens: [
+          {round: null, tokens: usage(50, 5), nodeCalls: 1},
+          {round: 1, tokens: usage(70, 15), nodeCalls: 2},
+          {round: 2, tokens: usage(80, 20), nodeCalls: 2}
+        ],
+        requests: [], analysis: {question_text: '原题'}, question: {question_text: '变式1', answer: 'a', explanation: 'e'}
+      },
+      {
+        index: 1, action: 'feedback', feedback: '换个场景', delivered: true, rounds: 1, tokens: usage(100, 20),
+        roundTokens: [{round: 1, tokens: usage(100, 20), nodeCalls: 3}],
+        requests: ['换个场景'], analysis: {question_text: '原题'}, question: {question_text: '变式2', answer: 'a', explanation: 'e'}
+      }
+    ],
+    roundJudges: [
+      {stageIndex: 0, label: '首轮', action: 'initial', judge: judgeOf(usage(50, 5))},
+      {stageIndex: 1, label: '调整1', action: 'feedback', judge: judgeOf(usage(40, 5))}
+    ],
+    judge: judgeOf(usage(90, 10))
+  }
+  const md = summarize([sample], 1)
+  assert.match(md, /## 多轮与边界明细/)
+  // 首轮：前置 55 · 第1轮 85 · 第2轮 100 = 240 + 裁判 55；调整1：120 + 裁判 45；合计 460 tok；无缓存明细按未命中估算成本
+  assert.match(md, /M01#1（2 段）：首轮 ✓ 通过，前置 55 · 第1轮 85 · 第2轮 100 = 240 \+ 裁判 55；调整1「换个场景」 ✓ 通过，120 \+ 裁判 45；合计 460 tok \/ ¥0\.0007/)
 })
